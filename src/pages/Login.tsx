@@ -5,7 +5,6 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../auth/AuthContext'
 import Logo from '../components/Logo'
 import HeroBackdrop from '../components/HeroBackdrop'
-import EscudoHolografico from '../components/EscudoHolografico'
 import PlanetaHolografico from '../components/PlanetaHolografico'
 
 export default function Login() {
@@ -64,13 +63,6 @@ export default function Login() {
 
       <div className="relative z-10 w-full max-w-[480px]">
         <div className="relative rounded-3xl border border-slate-700/50 bg-gradient-to-b from-[#0F1E3A]/70 to-[#0B1426]/70 p-8 md:p-10 backdrop-blur-xl shadow-[0_30px_80px_-20px_rgba(0,0,0,0.75),0_0_60px_rgba(37,99,235,0.12)]">
-          {/* La luz del escudo baña el borde superior de la tarjeta y se apaga hacia la izquierda */}
-          <div className="pointer-events-none absolute -top-px right-6 h-px w-2/3 bg-gradient-to-l from-transparent via-cyan-300/70 to-transparent" aria-hidden />
-          <div className="pointer-events-none absolute -top-10 right-0 h-24 w-48 rounded-full bg-cyan-400/10 blur-2xl" aria-hidden />
-          <div className="pointer-events-none absolute -top-8 -right-2 sm:-top-6 sm:-right-4" aria-hidden>
-            <EscudoHolografico className="float-card h-20 w-20 sm:h-[104px] sm:w-[104px] drop-shadow-[0_0_14px_rgba(34,211,238,0.45)]" />
-          </div>
-
           <div className="flex flex-col items-center text-center mb-8">
             <Logo size={48} textoClaro textoClase="text-2xl" />
             <div className="mt-6 space-y-2">
