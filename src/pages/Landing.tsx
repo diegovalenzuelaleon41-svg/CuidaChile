@@ -1,6 +1,6 @@
 ﻿import type { CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, Headphones, MapPinned, Play, Route, UserCheck, Zap } from 'lucide-react'
+import { ArrowRight, Headphones, LogIn, MapPinned, Route, UserCheck, Zap } from 'lucide-react'
 import Header from '../components/Header'
 import Footer from '../components/Footer'
 import FloatingPhoneMockup from '../components/FloatingPhoneMockup'
@@ -78,12 +78,17 @@ export default function Landing() {
                   <span className="relative">Crear mi cuenta</span>
                   <ArrowRight size={18} className="relative transition-transform duration-300 group-hover:translate-x-0.5" aria-hidden />
                 </Link>
-                <a href="#como-funciona" className="btn-cristal gap-3 border-white/10 bg-white/[0.04]">
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full border border-white/30">
-                    <Play size={12} className="ml-0.5 fill-current" aria-hidden />
+                {/* Secundario para quien ya tiene cuenta: vidrio sin relleno, misma altura que el principal (56 px).
+                    El círculo del ícono deja 8 px a cada lado, así los dos óvalos quedan concéntricos. */}
+                <Link
+                  to="/login"
+                  className="btn-cristal group min-h-[56px] gap-3 border-white/15 bg-white/[0.05] pl-2 pr-6 hover:border-cyan-300/40 hover:bg-white/[0.08] hover:shadow-[0_0_24px_rgba(34,211,238,0.25)]"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-cyan-300 transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:border-cyan-300/50 group-hover:text-cyan-200">
+                    <LogIn size={18} strokeWidth={2} className="transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-0.5 motion-reduce:transform-none" aria-hidden />
                   </span>
-                  Ver cómo funciona
-                </a>
+                  Iniciar sesión
+                </Link>
               </div>
               <p className="mt-3 text-xs text-slate-400">Dejarla lista toma un par de minutos.</p>
               {/* Cifra real de la base; no se muestra mientras sea menor que el mínimo */}
