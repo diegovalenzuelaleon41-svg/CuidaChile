@@ -1,6 +1,6 @@
 import { supabase } from './supabase'
 
-export const TERMINOS_VERSION = 'v1-ley-19628-21719'
+export const TERMINOS_VERSION = 'v2-2026-12-22'
 
 // Registro con Google: el checkbox se acepta antes del redirect de OAuth,
 // así que la versión queda pendiente en sessionStorage hasta tener sesión.

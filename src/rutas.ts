@@ -14,4 +14,5 @@ export const cargarRuta = {
   operadorPendiente: () => import('./pages/OperadorPendiente'),
   seguimiento: () => import('./pages/Seguimiento'),
   privacidad: () => import('./pages/Privacidad'),
+  terminos: () => import('./pages/Terminos'),
 }

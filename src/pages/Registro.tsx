@@ -190,8 +190,8 @@ export default function Registro() {
               <input type="checkbox" checked={acepta} onChange={(e) => setAcepta(e.target.checked)}
                 className="mt-0.5 w-4 h-4 accent-[#2563EB]" required />
               <span>
-                Acepto los <a href="#" className="text-[#2563EB] dark:text-[#93C5FD] font-medium hover:underline">términos</a> y la{' '}
-                <a href="#" className="text-[#2563EB] dark:text-[#93C5FD] font-medium hover:underline">política de privacidad</a>{' '}
+                Acepto los <a href="/terminos" target="_blank" rel="noopener" className="text-[#2563EB] dark:text-[#93C5FD] font-medium hover:underline">términos</a> y la{' '}
+                <a href="/privacidad" target="_blank" rel="noopener" className="text-[#2563EB] dark:text-[#93C5FD] font-medium hover:underline">política de privacidad</a>{' '}
                 (Ley 19.628 y 21.719).
               </span>
             </label>

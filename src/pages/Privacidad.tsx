@@ -1,18 +1,13 @@
 import { Link } from 'react-router-dom'
 import Header from '../components/Header'
 import Footer from '../components/Footer'
+import { BORRADOR, RESPONSABLE } from '../lib/legal'
 
 /**
  * Política de privacidad. Cada afirmación sale del código y de la base (migraciones en
  * supabase/migrations). Es un BORRADOR: falta la revisión de un abogado, el responsable legal y un
- * correo de contacto, que se completan en RESPONSABLE antes de quitar el aviso.
+ * correo de contacto, que se completan en src/lib/legal.ts antes de quitar el aviso.
  */
-const RESPONSABLE = {
-  nombre: '',
-  correo: '',
-}
-const BORRADOR = !RESPONSABLE.nombre || !RESPONSABLE.correo
-
 const SECCIONES: { titulo: string; parrafos: string[] }[] = [
   {
     titulo: 'Qué datos guardamos',
