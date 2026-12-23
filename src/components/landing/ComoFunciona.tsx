@@ -1,12 +1,7 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react'
-import * as maplibregl from 'maplibre-gl'
-import 'maplibre-gl/dist/maplibre-gl.css'
-import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
+import type { Map as MapaML } from 'maplibre-gl'
 import { MapPin, Pause, Phone, Play, SendHorizontal, ShieldCheck } from 'lucide-react'
 import { useEnVista } from '../../hooks/useEnVista'
-
-// Vite empaqueta el worker como asset aparte: sin esto el mapa no dispara 'load'.
-maplibregl.config.WORKER_URL = mapWorkerUrl
 
 const PASOS = [
   {
@@ -41,12 +36,15 @@ function MapaAlerta() {
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    let mapa: maplibregl.Map | undefined
+    let mapa: MapaML | undefined
     let cancelado = false
 
-    function iniciar() {
+    async function iniciar() {
       if (cancelado || !el) return
       try {
+        // MapLibre (≈1 MB) se descarga recién aquí, cuando la sección se acerca a la pantalla.
+        const { default: maplibregl } = await import('../../lib/maplibreLanding')
+        if (cancelado) return
         mapa = new maplibregl.Map({
           container: el,
           style: MAP_STYLE,
@@ -74,13 +72,13 @@ function MapaAlerta() {
     }
 
     if (!('IntersectionObserver' in window)) {
-      iniciar()
+      void iniciar()
     } else {
       const io = new IntersectionObserver(
         ([e]) => {
           if (e.isIntersecting) {
             io.disconnect()
-            iniciar()
+            void iniciar()
           }
         },
         { rootMargin: '400px 0px' },

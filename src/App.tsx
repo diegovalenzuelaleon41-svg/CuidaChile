@@ -1,24 +1,32 @@
-﻿import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+﻿import { lazy, Suspense } from 'react'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthContext'
 import { ThemeProvider } from './hooks/useTheme'
 import Protected from './components/Protected'
 import RoleGuard from './components/RoleGuard'
+import PrecargaRutas from './components/PrecargaRutas'
+import { PantallaCarga } from './components/EstadoPantalla'
 import Landing from './pages/Landing'
-import Login from './pages/Login'
-import Registro from './pages/Registro'
-import SeleccionarRol from './pages/SeleccionarRol'
-import AuthCallback from './pages/AuthCallback'
-import Usuario from './pages/Usuario'
-import OperadorDashboard from './pages/OperadorDashboard'
-import OperadorPendiente from './pages/OperadorPendiente'
-import Seguimiento from './pages/Seguimiento'
-import Privacidad from './pages/Privacidad'
+import { cargarRuta } from './rutas'
+
+// La landing va en el bundle inicial (es la página de entrada); el resto se carga por ruta.
+const Login = lazy(cargarRuta.login)
+const Registro = lazy(cargarRuta.registro)
+const SeleccionarRol = lazy(cargarRuta.seleccionarRol)
+const AuthCallback = lazy(cargarRuta.authCallback)
+const Usuario = lazy(cargarRuta.usuario)
+const OperadorDashboard = lazy(cargarRuta.operadorDashboard)
+const OperadorPendiente = lazy(cargarRuta.operadorPendiente)
+const Seguimiento = lazy(cargarRuta.seguimiento)
+const Privacidad = lazy(cargarRuta.privacidad)
 
 function App() {
   return (
     <ThemeProvider>
     <AuthProvider>
+      <PrecargaRutas />
       <BrowserRouter>
+        <Suspense fallback={<PantallaCarga />}>
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Login />} />
@@ -52,6 +60,7 @@ function App() {
           <Route path="/operador/pendiente" element={<Protected><OperadorPendiente /></Protected>} />
           <Route path="*"element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
     </ThemeProvider>

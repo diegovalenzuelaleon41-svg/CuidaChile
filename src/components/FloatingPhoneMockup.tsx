@@ -165,11 +165,19 @@ export default function FloatingPhoneMockup() {
               {/* Mapa + elementos flotantes */}
               <div className="relative min-h-0 flex-1 overflow-hidden">
                 {/* Mapa de Santiago llevado al estilo oscuro teñido de la app */}
-                <img
+                {/* AVIF 51 KB / WebP 78 KB en vez del PNG de 1,3 MB, que queda como respaldo */}
+                <picture>
+                  <source srcSet="/img/mapa-santiago.avif" type="image/avif" />
+                  <source srcSet="/img/mapa-santiago.webp" type="image/webp" />
+                  <img
                   src="/img/mapa-santiago.png"
                   alt=""
+                  width={768}
+                  height={1376}
+                  decoding="async"
                   className="absolute inset-0 h-full w-full scale-125 object-cover [filter:invert(1)_hue-rotate(180deg)_brightness(0.95)_contrast(1.15)]"
-                />
+                  />
+                </picture>
                 <div className="absolute inset-0 bg-[#0A2A6B] mix-blend-color" />
                 <div className="absolute inset-0 bg-gradient-to-b from-[#050B14]/60 via-transparent to-[#050B14]/70" />
 

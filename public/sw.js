@@ -36,7 +36,7 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  if (url.pathname.startsWith('/assets/') || /\.(png|svg|webmanifest)$/.test(url.pathname)) {
+  if (url.pathname.startsWith('/assets/') || /\.(png|svg|webp|avif|webmanifest)$/.test(url.pathname)) {
     event.respondWith(
       caches.match(req).then(
         (guardada) =>
