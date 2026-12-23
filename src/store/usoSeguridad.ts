@@ -5,6 +5,8 @@ export interface Contacto {
   nombre: string
   telefono: string
   relacion: string
+  /** Aparece primero al avisar a los contactos en un SOS o una ruta. */
+  prioritario?: boolean
   lat?: number
   lng?: number
 }

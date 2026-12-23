@@ -239,6 +239,8 @@ export default function Usuario() {
   const [lineaRuta, setLineaRuta] = useState<[number, number][] | null>(null)
   const [infoRuta, setInfoRuta] = useState<{ distanciaM: number; duracionS: number } | null>(null)
   const [showContacto, setShowContacto] = useState(false)
+  /** id del contacto que se edita en el modal; null = agregar uno nuevo. */
+  const [editandoContacto, setEditandoContacto] = useState<string | null>(null)
   const [formC, setFormC] = useState<FormContacto>({ nombre: '', telefono: '', relacion: 'familia' })
   // Reportes comunitarios
   const [reportes, setReportes] = useState<Reporte[]>([])
@@ -835,9 +837,16 @@ export default function Usuario() {
     if (!user) return
     ;(async () => {
       try {
-        const { data, error } = await supabase.from('contactos').select('id,nombre,telefono,relacion').eq('usuario_id', user.id).limit(5)
+        // Sin límite de cantidad. Prioritarios primero; si la migración de prioritarios aún no
+        // corre (falta la columna), se cargan igual sin ella.
+        let res = await supabase.from('contactos').select('id,nombre,telefono,relacion,prioritario')
+          .eq('usuario_id', user.id).order('prioritario', { ascending: false }).order('nombre')
+        if (res.error) {
+          res = await supabase.from('contactos').select('id,nombre,telefono,relacion')
+            .eq('usuario_id', user.id).order('nombre') as typeof res
+        }
         // Sin ubicación: CuidaChile no sabe dónde están tus contactos y no la inventa.
-        if (!error && data) setContactos(data as Contacto[])
+        if (!res.error && res.data) setContactos(res.data as Contacto[])
       } catch { /* noop */ }
       try {
         const { data, error } = await supabase.from('rutas').select('id,origen,destino,inicio,fin,estado')
@@ -1805,12 +1814,68 @@ export default function Usuario() {
     setAviso(avisoTxt)
   }
 
-  async function agregarContacto() {
-    if (!user) return
-    if (contactos.length >= 5) {
-      setAviso('Máximo 5 contactos en tu círculo.')
+  function abrirNuevoContacto() {
+    setEditandoContacto(null)
+    setFormC({ nombre: '', telefono: '', relacion: 'familia' })
+    setShowContacto(true)
+  }
+
+  function abrirEditarContacto(c: Contacto) {
+    setEditandoContacto(c.id)
+    setFormC({ nombre: c.nombre, telefono: c.telefono, relacion: c.relacion })
+    setShowContacto(true)
+  }
+
+  function cerrarModalContacto() {
+    setShowContacto(false)
+    setEditandoContacto(null)
+  }
+
+  /** Guarda un cambio de la fila propia. false si la base no lo aplicó (sin red o sin permiso). */
+  async function actualizarContacto(id: string, cambios: Partial<Contacto>): Promise<boolean> {
+    try {
+      const { data, error } = await supabase.from('contactos').update(cambios).eq('id', id).select('id')
+      return !error && !!data && data.length > 0
+    } catch {
+      return false
+    }
+  }
+
+  async function guardarContacto() {
+    if (!formC.nombre.trim() || !formC.telefono.trim()) {
+      setAviso('Completa nombre y teléfono.')
       return
     }
+    if (!editandoContacto) {
+      await agregarContacto()
+      return
+    }
+    const cambios = { nombre: formC.nombre.trim(), telefono: formC.telefono.trim(), relacion: formC.relacion }
+    if (!(await actualizarContacto(editandoContacto, cambios))) {
+      setAviso('No pudimos guardar el cambio. Revisa tu conexión e intenta de nuevo.')
+      return
+    }
+    setContactos(contactos.map((c) => (c.id === editandoContacto ? { ...c, ...cambios } : c)))
+    cerrarModalContacto()
+  }
+
+  async function alternarPrioritario(id: string) {
+    const actual = contactos.find((c) => c.id === id)
+    if (!actual) return
+    const prioritario = !actual.prioritario
+    // Optimista: la estrella responde al toque; si la base no lo guarda, se revierte.
+    setContactos(contactos.map((c) => (c.id === id ? { ...c, prioritario } : c)))
+    if (!(await actualizarContacto(id, { prioritario }))) {
+      // Lista actual del store, no la del cierre: así no se pisan cambios hechos mientras tanto.
+      const ahora = useSeguridad.getState().contactos
+      setContactos(ahora.map((c) => (c.id === id ? { ...c, prioritario: actual.prioritario } : c)))
+      setAviso('No pudimos cambiar la prioridad. Revisa tu conexión e intenta de nuevo.')
+    }
+  }
+
+  async function agregarContacto() {
+    if (!user) return
+    // Sin límite de contactos: el círculo es ilimitado.
     if (!formC.nombre.trim() || !formC.telefono.trim()) {
       setAviso('Completa nombre y teléfono.')
       return
@@ -1825,9 +1890,9 @@ export default function Usuario() {
       }).select('id').maybeSingle()
       if (!error && data?.id) id = data.id
     } catch { /* tolerante */ }
-    setContactos([...contactos, { id, nombre: formC.nombre.trim(), telefono: formC.telefono.trim(), relacion: formC.relacion }])
+    setContactos([...contactos, { id, nombre: formC.nombre.trim(), telefono: formC.telefono.trim(), relacion: formC.relacion, prioritario: false }])
     setFormC({ nombre: '', telefono: '', relacion: 'familia' })
-    setShowContacto(false)
+    cerrarModalContacto()
   }
 
   async function eliminarContacto(id: string) {
@@ -2501,8 +2566,10 @@ export default function Usuario() {
               {tab === 'red' && (
                 <CirculoLista
                   contactos={contactos}
-                  onAgregar={() => setShowContacto(true)}
+                  onAgregar={abrirNuevoContacto}
                   onCompartir={compartirUbicacion}
+                  onEditar={abrirEditarContacto}
+                  onAlternarPrioritario={(id) => void alternarPrioritario(id)}
                   onEliminar={eliminarContacto}
                 />
               )}
@@ -2814,10 +2881,11 @@ export default function Usuario() {
 
       {showContacto && (
         <ModalContacto
+          titulo={editandoContacto ? 'Editar contacto' : 'Agregar contacto'}
           form={formC}
           onForm={(patch) => setFormC((f) => ({ ...f, ...patch }))}
-          onCerrar={() => setShowContacto(false)}
-          onGuardar={agregarContacto}
+          onCerrar={cerrarModalContacto}
+          onGuardar={() => void guardarContacto()}
         />
       )}
 

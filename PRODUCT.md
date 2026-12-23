@@ -37,7 +37,7 @@ Detrás de la app hay una central de operadores humanos del propio equipo de Cui
 - La ubicación se envía a la central solo mientras hay una alerta SOS o una ruta acompañada activa (useSOS, useAcompanamiento).
 - Ruta segura: destino buscado o elegido en el mapa, trazado por calles (OSRM) y seguimiento en vivo por un operador.
 - Chat y llamada VoIP con el operador (LiveKit) dentro de la app.
-- Círculo de confianza de hasta 5 contactos.
+- Círculo de confianza con contactos ilimitados; los marcados como prioritarios aparecen primero al avisar a los contactos en un SOS o una ruta (`contactos.prioritario`).
 - Autoprotección desde la pantalla SOS: sirena de disuasión generada en el navegador y linterna (flash de la cámara trasera, o pantalla en blanco donde el navegador no da acceso al flash). La cámara solo se usa para el flash; no se graba nada. En iOS el modo silencio puede apagar la sirena.
 - Reportes de barrio con foto opcional, nota de voz corta opcional y anonimato. Un operador los valida y los vecinos los ven en el mapa.
 - Historial de rutas del usuario y datos de la ruta activa (tiempo en ruta, precisión GPS, tamaño del círculo).

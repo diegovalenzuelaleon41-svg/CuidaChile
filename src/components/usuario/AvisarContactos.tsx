@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, Loader2, MessageCircle, MessageSquareText, Share2 } from 'lucide-react'
+import { Check, Copy, Loader2, MessageCircle, MessageSquareText, Share2, Star } from 'lucide-react'
 import type { Contacto } from '../../store/usoSeguridad'
 import {
   crearLinkSeguimiento,
@@ -92,12 +92,16 @@ export default function AvisarContactos({ tipo, objetivo, contactos, tono = 'sos
         <>
           {contactos.length > 0 && (
             <ul className="mt-4 space-y-2.5">
-              {contactos.map((c) => {
+              {/* Prioritarios primero (marcados con estrella); el resto en su orden */}
+              {[...contactos].sort((a, b) => Number(!!b.prioritario) - Number(!!a.prioritario)).map((c) => {
                 const wa = linkWhatsApp(c.telefono, texto)
                 const sms = linkSMS(c.telefono, texto)
                 return (
                   <li key={c.id} className="flex items-center gap-2">
-                    <span className={`min-w-0 flex-1 truncate text-[14px] font-medium ${titulo}`}>{c.nombre}</span>
+                    <span className={`flex min-w-0 flex-1 items-center gap-1.5 text-[14px] font-medium ${titulo}`}>
+                      {c.prioritario && <Star size={13} className="shrink-0 fill-[#FBBF24] text-[#FBBF24]" aria-label="Prioritario" />}
+                      <span className="truncate">{c.nombre}</span>
+                    </span>
                     {wa && (
                       <a
                         href={wa}

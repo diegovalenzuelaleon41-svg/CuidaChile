@@ -161,17 +161,19 @@ export interface FormContacto {
 }
 
 interface ModalContactoProps {
+  /** "Agregar contacto" o "Editar contacto". */
+  titulo?: string
   form: FormContacto
   onForm: (patch: Partial<FormContacto>) => void
   onCerrar: () => void
   onGuardar: () => void
 }
 
-export function ModalContacto({ form, onForm, onCerrar, onGuardar }: ModalContactoProps) {
+export function ModalContacto({ titulo = 'Agregar contacto', form, onForm, onCerrar, onGuardar }: ModalContactoProps) {
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-4" onClick={onCerrar}>
       <div className="card w-full max-w-[440px] p-6" onClick={(e) => e.stopPropagation()}>
-        <h3 className="text-[18px] font-bold text-heading dark:text-white">Agregar contacto</h3>
+        <h3 className="text-[18px] font-bold text-heading dark:text-white">{titulo}</h3>
         <label className="label-cuida mt-4 mb-2" htmlFor="cn">Nombre</label>
         <input id="cn" value={form.nombre} onChange={(e) => onForm({ nombre: e.target.value })} className="input-cuida" placeholder="Nombre" />
         <label className="label-cuida mt-4 mb-2" htmlFor="ct">Teléfono</label>
