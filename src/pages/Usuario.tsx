@@ -35,6 +35,7 @@ import CuentaRegresivaSOS from '../components/usuario/CuentaRegresivaSOS'
 import { agitarDisponible, guardarAgitarSOS, leerAgitarSOS, pedirPermisoMovimiento, useAgitar } from '../hooks/useAgitar'
 import { useAuth } from '../auth/AuthContext'
 import { useTheme } from '../hooks/useTheme'
+import { useMediaQuery } from '../hooks/useMediaQuery'
 import { supabase } from '../lib/supabase'
 import { buscarDirecciones, direccionDesdeCoords, type ResultadoGeo } from '../lib/geocoding'
 import { obtenerRutaCalles } from '../lib/rutaOSRM'
@@ -1038,7 +1039,9 @@ export default function Usuario() {
     if (!c || !map) return
     try {
       const reducir = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      map.easeTo({ center: [c.lng, c.lat], offset: [0, -90], duration: reducir ? 0 : 450 })
+      // Móvil: la tarjeta va abajo, así que el punto sube. md+: va en el panel izquierdo, así que se corre a la derecha.
+      const offset: [number, number] = !panelLateral ? [0, -90] : window.innerWidth >= 1024 ? [206, 0] : [176, 0]
+      map.easeTo({ center: [c.lng, c.lat], offset, duration: reducir ? 0 : 450 })
     } catch { /* noop */ }
   }
 
@@ -1053,6 +1056,9 @@ export default function Usuario() {
   })
 
   // Lo seleccionado, si sigue existiendo (un aviso puede vencer mientras se mira).
+  // Desde 768 px los controles van en un panel lateral y la tarjeta del lugar vive dentro de él;
+  // en móvil, la tarjeta es una hoja inferior sobre la barra de SOS.
+  const panelLateral = useMediaQuery('(min-width: 768px)')
   const itemMapa: ItemMapa | null = (() => {
     if (!seleccionMapa) return null
     if (seleccionMapa.tipo === 'aviso') {
@@ -2077,6 +2083,24 @@ export default function Usuario() {
         })
       : null
 
+  const tarjetaLugar = itemMapa && (
+    <TarjetaMapa
+      key={`${itemMapa.tipo}:${itemMapa.id}`}
+      item={itemMapa}
+      distanciaM={distanciaItem}
+      onCerrar={() => setSeleccionMapa(null)}
+      onComoLlegar={
+        !rutaActiva && !acomp
+          ? (l) => {
+              setSeleccionMapa(null)
+              previsualizar(l.lat, l.lng, l.nombre)
+            }
+          : null
+      }
+      onEliminar={(id) => void eliminarReporte(id)}
+    />
+  )
+
   return (
     <div
       className={`flex flex-col ${alertaActiva ? 'bg-[#FEF2F2]' : 'bg-canvas dark:bg-slate-950'}`}
@@ -2108,10 +2132,11 @@ export default function Usuario() {
             Dos columnas flex (arriba y abajo) en vez de coordenadas fijas: cada
             elemento se apila según su alto real y nada queda tapado. */}
         {tab === 'inicio' && (
-          <div className="absolute inset-0 z-40 pointer-events-none">
-            {/* ── Zona superior: búsqueda + contactos, avisos GPS, destino, reportar ── */}
-            <div className="absolute inset-x-0 top-0 p-3 flex flex-col items-stretch sm:items-start gap-2">
-              <div className="pointer-events-auto sm:w-[400px] flex items-center gap-1 rounded-full border border-blue-400/20 bg-slate-900/80 p-1 shadow-[0_8px_28px_rgba(0,0,0,0.45)] backdrop-blur-md">
+          <div className="absolute inset-0 z-40 pointer-events-none flex flex-col md:block">
+            {/* ── Zona superior (móvil) / panel lateral (md+): búsqueda, accesos, avisos GPS, destino y,
+                en md+, la tarjeta del lugar. En flujo normal: nada se posiciona encima de otra cosa. ── */}
+            <div className="relative shrink-0 p-3 flex flex-col items-stretch sm:items-start gap-2 md:absolute md:left-4 md:top-4 md:w-80 md:max-h-[calc(100%-2rem)] md:items-stretch md:gap-3 md:overflow-y-auto md:overscroll-contain md:rounded-[20px] md:border md:border-white/[0.08] md:bg-[rgba(11,17,29,0.88)] md:shadow-[0_16px_40px_rgba(0,0,0,0.4)] md:backdrop-blur-xl md:pointer-events-auto md:scrollbar-hide lg:left-5 lg:top-5 lg:w-[372px] lg:max-h-[calc(100%-2.5rem)]">
+              <div className="pointer-events-auto sm:w-[400px] md:w-full flex shrink-0 items-center gap-1 rounded-full border border-blue-400/20 bg-slate-900/80 p-1 shadow-[0_8px_28px_rgba(0,0,0,0.45)] backdrop-blur-md md:bg-white/[0.04] md:shadow-none">
                 <button
                   onClick={abrirRuta}
                   className="flex-1 min-w-0 h-11 flex items-center gap-2.5 rounded-full pl-3.5 pr-2 text-left hover:bg-white/5 transition-colors"
@@ -2135,8 +2160,8 @@ export default function Usuario() {
 
               {/* Accesos rápidos: Casa y Trabajo guardados muestran la ruta al tiro; sin guardar, piden la dirección.
                   Una sola fila deslizable; -mx-3/px-3 deja que se deslicen hasta el borde de la pantalla. */}
-              {!rutaActiva && !preview && !seleccionandoDestino && !selReporte && (
-                <div className="pointer-events-auto -mx-3 flex gap-2 overflow-x-auto px-3 scrollbar-hide sm:mx-0 sm:w-[400px] sm:px-0">
+              {!rutaActiva && !preview && !seleccionandoDestino && !selReporte && (panelLateral || !itemMapa) && (
+                <div className="pointer-events-auto -mx-3 flex shrink-0 gap-2 overflow-x-auto pl-3 pr-8 scrollbar-hide [mask-image:linear-gradient(to_right,transparent,#000_12px,#000_calc(100%-32px),transparent)] sm:mx-0 sm:w-[400px] sm:pl-0 sm:[mask-image:linear-gradient(to_right,#000,#000_calc(100%-32px),transparent)] md:w-full md:flex-wrap md:overflow-visible md:pr-0 md:[mask-image:none]">
                   {([
                     { t: 'Casa', tipo: 'casa', Icono: Home },
                     { t: 'Trabajo', tipo: 'trabajo', Icono: Briefcase },
@@ -2161,7 +2186,7 @@ export default function Usuario() {
                     )
                   })}
                   {/* Explora tu entorno: qué capas se ven y la vista en lista */}
-                  <span className="my-1.5 w-px shrink-0 bg-white/15" aria-hidden />
+                  <span className="my-1.5 w-px shrink-0 bg-white/15 md:hidden" aria-hidden />
                   <button
                     onClick={() => setVerAyuda((v) => !v)}
                     aria-pressed={verAyuda}
@@ -2201,7 +2226,7 @@ export default function Usuario() {
                 <button
                   onClick={reintentarGps}
                   aria-label="Reintentar obtener mi ubicación"
-                  className="pointer-events-auto sm:max-w-[400px] flex items-center gap-2 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] px-4 py-2.5 shadow-sm text-left"
+                  className="pointer-events-auto sm:max-w-[400px] md:max-w-none flex items-center gap-2 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] px-4 py-2.5 shadow-sm text-left"
                 >
                   <LocateFixed size={16} className="text-[#D97706] shrink-0" />
                   <p className="text-[12px] font-medium text-[#92400E] leading-snug">
@@ -2218,7 +2243,7 @@ export default function Usuario() {
                 <button
                   onClick={reintentarGps}
                   aria-label="Reintentar obtener mi ubicación"
-                  className="pointer-events-auto sm:max-w-[400px] flex items-center gap-2 rounded-2xl bg-[#FEF2F2] border border-[#FECACA] px-4 py-2.5 shadow-sm text-left"
+                  className="pointer-events-auto sm:max-w-[400px] md:max-w-none flex items-center gap-2 rounded-2xl bg-[#FEF2F2] border border-[#FECACA] px-4 py-2.5 shadow-sm text-left"
                 >
                   <LocateFixed size={16} className="text-sos shrink-0" />
                   <p className="text-[12px] font-medium text-sos leading-snug">
@@ -2228,7 +2253,7 @@ export default function Usuario() {
               )}
 
               {gpsEstado === 'sin-soporte' && (
-                <div className="pointer-events-auto sm:max-w-[400px] flex items-center gap-2 rounded-2xl bg-slate-900/80 backdrop-blur-md border border-white/10 px-4 py-2.5">
+                <div className="pointer-events-auto sm:max-w-[400px] md:max-w-none flex items-center gap-2 rounded-2xl bg-slate-900/80 backdrop-blur-md border border-white/10 px-4 py-2.5">
                   <LocateFixed size={16} className="text-slate-400 shrink-0" />
                   <p className="text-[12px] font-medium text-slate-300 leading-snug">
                     {gpsDetalle ?? 'Este dispositivo no tiene GPS — ubicación aproximada.'}
@@ -2238,7 +2263,7 @@ export default function Usuario() {
 
               {/* Card del destino elegido en el mapa */}
               {!rutaActiva && preview && (
-                <div className="pointer-events-auto sm:w-[400px] rounded-2xl bg-slate-900/90 backdrop-blur-xl px-4 py-3 border border-white/10 shadow-[0_8px_28px_rgba(0,0,0,0.35)]">
+                <div className="pointer-events-auto sm:w-[400px] md:w-full rounded-2xl bg-slate-900/90 backdrop-blur-xl px-4 py-3 border border-white/10 shadow-[0_8px_28px_rgba(0,0,0,0.35)]">
                   <div className="flex items-start gap-2.5">
                     <span className="w-9 h-9 rounded-xl bg-red-500/15 text-red-400 flex items-center justify-center shrink-0">
                       <MapPin size={18} />
@@ -2281,6 +2306,7 @@ export default function Usuario() {
                 </div>
               )}
 
+              {panelLateral && tarjetaLugar}
             </div>
 
             {/* Pin central fijo (modo selección de destino o de reporte) */}
@@ -2301,10 +2327,10 @@ export default function Usuario() {
 
             {/* ── Zona inferior (pulgar): controles del mapa + una sola barra de acción.
                 El mapa termina donde empieza la navbar, así que basta un margen de 16 px. ── */}
-            <div className="absolute inset-x-0 bottom-0 px-4 pb-5 flex flex-col items-stretch gap-3">
+            <div className="relative flex-1 min-h-0 px-4 pb-4 flex flex-col justify-end items-stretch gap-3 md:absolute md:inset-auto md:bottom-4 md:right-4 md:left-[22rem] md:p-0 lg:bottom-5 lg:right-5 lg:left-[calc(372px+2.5rem)]">
               {/* Fila de controles sobre la tarjeta: Reportar a la izquierda, mapa a la derecha.
                   Ya no comparten columna, así que no se enciman. */}
-              <div className="flex items-end justify-between gap-3">
+              <div className={`${itemMapa && !panelLateral ? 'hidden' : 'flex'} shrink-0 items-end justify-between gap-3`}>
                 {!rutaActiva && !preview && !seleccionandoDestino && !selReporte ? (
                   <div className="pointer-events-auto">
                     <BotonReportar onClick={() => setShowReporte(true)} cantidad={reportes.length} />
@@ -2349,7 +2375,7 @@ export default function Usuario() {
 
               {/* Modo "ubicar reporte": confirmar vuelve al modal con las coords */}
               {!rutaActiva && selReporte ? (
-                <div className="pointer-events-auto w-full max-w-[440px] mx-auto rounded-3xl bg-slate-900/90 backdrop-blur-xl border border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.45)] p-3">
+                <div className="pointer-events-auto w-full max-w-[420px] mx-auto shrink-0 rounded-[20px] bg-slate-900/90 backdrop-blur-xl border border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.45)] p-3">
                   <p className="text-center text-[13px] font-medium text-slate-300 leading-snug">
                     Arrastra el mapa para ubicar el reporte bajo el pin
                   </p>
@@ -2377,7 +2403,7 @@ export default function Usuario() {
                 </div>
               ) : !rutaActiva && seleccionandoDestino ? (
                 /* Modo "elegir destino en el mapa" (se entra desde el modal de ruta) */
-                <div className="pointer-events-auto w-full max-w-[440px] mx-auto rounded-3xl bg-slate-900/90 backdrop-blur-xl border border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.45)] p-3">
+                <div className="pointer-events-auto w-full max-w-[420px] mx-auto shrink-0 rounded-[20px] bg-slate-900/90 backdrop-blur-xl border border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.45)] p-3">
                   <p className="text-center text-[13px] font-medium text-slate-300 leading-snug">
                     Arrastra el mapa para fijar tu destino bajo el pin
                   </p>
@@ -2411,7 +2437,7 @@ export default function Usuario() {
                   {!showSosModal && sos.abierta && !(enLlamada || sesionLlamada?.status === 'connecting') && (
                     <button
                       onClick={() => setShowSosModal(true)}
-                      className="pointer-events-auto w-full max-w-[440px] mx-auto h-12 rounded-2xl bg-red-600 text-white text-[14px] font-bold flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(239,68,68,0.5)]"
+                      className="pointer-events-auto w-full max-w-[420px] mx-auto shrink-0 h-12 rounded-2xl bg-red-600 text-white text-[14px] font-bold flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(239,68,68,0.5)]"
                     >
                       <span className="w-2 h-2 rounded-full bg-white animate-pulse" aria-hidden />
                       SOS activo{sirena.activa ? ' · Sirena encendida' : ''}
@@ -2421,7 +2447,7 @@ export default function Usuario() {
                   {!showSosModal && (enLlamada || sesionLlamada?.status === 'connecting') && (
                     <button
                       onClick={() => setShowSosModal(true)}
-                      className="pointer-events-auto w-full max-w-[440px] mx-auto h-12 rounded-2xl bg-emerald-600 text-white text-[14px] font-bold flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(16,185,129,0.5)]"
+                      className="pointer-events-auto w-full max-w-[420px] mx-auto shrink-0 h-12 rounded-2xl bg-emerald-600 text-white text-[14px] font-bold flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(16,185,129,0.5)]"
                     >
                       <span className="w-2 h-2 rounded-full bg-white animate-pulse" aria-hidden />
                       {voz.fase === 'conectada'
@@ -2434,7 +2460,7 @@ export default function Usuario() {
 
                   {/* Solicitud enviada: detalles y acciones, encima de la barra */}
                   {acomp?.estado === 'PENDIENTE' && (
-                    <div className="pointer-events-auto">
+                    <div className="pointer-events-auto shrink-0">
                       <BuscandoOperador
                         destino={acomp.destino}
                         cancelando={cancelandoAcomp}
@@ -2444,26 +2470,16 @@ export default function Usuario() {
                     </div>
                   )}
 
-                  {itemMapa && (
-                    <TarjetaMapa
-                      key={`${itemMapa.tipo}:${itemMapa.id}`}
-                      item={itemMapa}
-                      distanciaM={distanciaItem}
-                      onCerrar={() => setSeleccionMapa(null)}
-                      onComoLlegar={
-                        !rutaActiva && !acomp
-                          ? (l) => {
-                              setSeleccionMapa(null)
-                              previsualizar(l.lat, l.lng, l.nombre)
-                            }
-                          : null
-                      }
-                      onEliminar={(id) => void eliminarReporte(id)}
-                    />
+                  {/* Móvil: hoja inferior encima de la barra de SOS. Se encoge y hace scroll si no cabe,
+                      así nunca empuja la barra fuera de la pantalla ni sube sobre el buscador. */}
+                  {!panelLateral && tarjetaLugar && (
+                    <div className="pointer-events-auto mx-auto w-full max-w-[420px] min-h-0 overflow-y-auto overscroll-contain rounded-[20px] scrollbar-hide">
+                      {tarjetaLugar}
+                    </div>
                   )}
 
                   {/* Tarjeta única: estado en una línea + Ruta (izquierda) y SOS (derecha, pulgar), mismo tamaño */}
-                  <div className="pointer-events-auto w-full max-w-[440px] mx-auto rounded-3xl bg-slate-900/90 backdrop-blur-xl border border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.5)]">
+                  <div className="pointer-events-auto w-full max-w-[420px] mx-auto shrink-0 rounded-[20px] bg-slate-900/90 backdrop-blur-xl border border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.5)]">
                     {!rutaActiva ? (
                       <div className="p-3">
                         {/* Estado en reposo: solo cuando no hay alerta ni solicitud en curso */}
