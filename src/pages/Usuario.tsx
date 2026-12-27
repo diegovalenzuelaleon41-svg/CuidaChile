@@ -8,7 +8,7 @@ import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 maplibregl.config.WORKER_URL = mapWorkerUrl
 import {
   Briefcase, CheckCircle2, ChevronRight, Clock3, Crosshair, Home, KeyRound, LocateFixed, MapPin, MapPinned,
-  Copy, EyeOff, Heart, List, MessageCircle, Minus, Moon, Navigation, Plus, Search, Share2, ShieldCheck, Star, Sun, Vibrate, Volume2, VolumeX, X, Zap,
+  Copy, EyeOff, Heart, List, MessageCircle, Minus, Moon, Navigation, Plus, Search, ExternalLink, Share2, ShieldCheck, Star, Sun, Vibrate, Volume2, VolumeX, X, Zap,
 } from 'lucide-react'
 import {
   callar,
@@ -29,7 +29,8 @@ import { useAcompanantes } from '../hooks/useAcompanantes'
 import { useCapasExplora, type PuntoAviso, type PuntoAyuda, type SeleccionMapa } from '../hooks/useCapasExplora'
 import { cargarLugaresAyuda, ETIQUETA_AYUDA, type LugarAyuda } from '../lib/lugaresAyuda'
 import TarjetaMapa, { type ItemMapa } from '../components/usuario/TarjetaMapa'
-import { ICONO_AYUDA } from '../lib/entorno'
+import { COLOR_AYUDA, ICONO_AYUDA, urlMapasExternos } from '../lib/entorno'
+import { useNavegacionAyuda } from '../hooks/useNavegacionAyuda'
 import ListaEntorno, { type FilaEntorno } from '../components/usuario/ListaEntorno'
 import CuentaRegresivaSOS from '../components/usuario/CuentaRegresivaSOS'
 import { agitarDisponible, guardarAgitarSOS, leerAgitarSOS, pedirPermisoMovimiento, useAgitar } from '../hooks/useAgitar'
@@ -990,6 +991,8 @@ export default function Usuario() {
   const [verAyuda, setVerAyuda] = useState(true)
   const [verAvisos, setVerAvisos] = useState(true)
   const [seleccionMapa, setSeleccionMapa] = useState<SeleccionMapa>(null)
+  // Navegación directa (sin central) hasta un lugar de ayuda: ver useNavegacionAyuda.
+  const [navAyuda, setNavAyuda] = useState<LugarAyuda | null>(null)
   const [showListaEntorno, setShowListaEntorno] = useState(false)
 
   useEffect(() => {
@@ -1020,7 +1023,7 @@ export default function Usuario() {
     [avisosEnMapa],
   )
   const puntosAyuda = useMemo<PuntoAyuda[]>(
-    () => ayudaEnMapa.map((l) => ({ id: l.id, lng: l.lng, lat: l.lat, icono: l.tipo })),
+    () => ayudaEnMapa.map((l) => ({ id: l.id, lng: l.lng, lat: l.lat, icono: l.tipo, color: COLOR_AYUDA[l.tipo] })),
     [ayudaEnMapa],
   )
 
@@ -1031,7 +1034,22 @@ export default function Usuario() {
     return x ? { lng: x.lng, lat: x.lat } : null
   }
 
-  // Al elegir algo, el mapa lo centra un poco más arriba: abajo va la tarjeta.
+  /**
+   * Margen del mapa que tapa la interfaz, para que lo enfocado quede en la parte visible:
+   * md+ el panel izquierdo (320/372 px + márgenes) y el dock de SOS; móvil, la hoja inferior
+   * (tarjeta + SOS, ~60 % del alto del mapa) y el buscador.
+   */
+  function paddingVisible(): { top: number; bottom: number; left: number; right: number } {
+    const alto = mapObj.current?.getContainer().clientHeight ?? window.innerHeight
+    // Móvil: la hoja inferior (tarjeta ~370 px + SOS) deja libre solo la franja bajo el buscador;
+    // lo enfocado queda ahí, unos 130 px bajo el borde superior del mapa.
+    if (!panelLateral) return { top: 72, bottom: Math.max(Math.round(alto * 0.6), alto - 200), left: 24, right: 24 }
+    const panel = window.innerWidth >= 1024 ? 372 + 40 : 320 + 32
+    return { top: 40, bottom: 170, left: panel + 24, right: 88 }
+  }
+
+  // Al elegir algo (en el mapa o en la lista) el mapa vuela hasta ahí sin que lo tape la tarjeta.
+  // Tocar otra vez el mismo pin lo vuelve a centrar.
   function elegirEnMapa(sel: SeleccionMapa) {
     setSeleccionMapa(sel)
     const c = coordsDe(sel)
@@ -1039,9 +1057,13 @@ export default function Usuario() {
     if (!c || !map) return
     try {
       const reducir = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      // Móvil: la tarjeta va abajo, así que el punto sube. md+: va en el panel izquierdo, así que se corre a la derecha.
-      const offset: [number, number] = !panelLateral ? [0, -90] : window.innerWidth >= 1024 ? [206, 0] : [176, 0]
-      map.easeTo({ center: [c.lng, c.lat], offset, duration: reducir ? 0 : 450 })
+      map.flyTo({
+        center: [c.lng, c.lat],
+        zoom: Math.max(map.getZoom(), 15.5),
+        padding: paddingVisible(),
+        duration: reducir ? 0 : 800,
+        essential: false,
+      })
     } catch { /* noop */ }
   }
 
@@ -1052,8 +1074,92 @@ export default function Usuario() {
     avisos: puntosAvisos,
     ayuda: puntosAyuda,
     seleccion: seleccionMapa,
+    destino: navAyuda?.id ?? null,
     onSeleccion: elegirEnMapa,
   })
+
+  // ── Navegación directa a un lugar de ayuda ────────────────────────
+  const nav = useNavegacionAyuda(navAyuda, gpsEstado === 'ok' ? pos : null, puntosReportes)
+
+  function iniciarNavAyuda(l: LugarAyuda) {
+    if (gpsEstado !== 'ok') {
+      setAviso('Activa tu ubicación para que CuidaChile te guíe. Mientras, puedes abrirlo en tu app de mapas.')
+      return
+    }
+    limpiarPreview()
+    setSeleccionMapa(null)
+    setNavAyuda(l)
+  }
+
+  // Una ruta con la central (o una solicitud) reemplaza a la navegación directa.
+  useEffect(() => {
+    if (rutaActiva || acomp) setNavAyuda(null)
+  }, [rutaActiva, acomp])
+
+  // Al llegar el primer trazado de cada destino, encuadrar la ruta completa en la zona visible.
+  const navEncuadrada = useRef<string | null>(null)
+  const navLista = nav?.estado === 'en_ruta' && nav.linea.length > 1
+  useEffect(() => {
+    if (!navAyuda) {
+      navEncuadrada.current = null
+      return
+    }
+    if (!navLista || !nav || navEncuadrada.current === navAyuda.id) return
+    navEncuadrada.current = navAyuda.id
+    const map = mapObj.current
+    if (!map) return
+    let [o, s2, e, n] = [180, 90, -180, -90]
+    for (const [lng, lat] of nav.linea) {
+      o = Math.min(o, lng); e = Math.max(e, lng); s2 = Math.min(s2, lat); n = Math.max(n, lat)
+    }
+    try {
+      const reducir = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      const p = paddingVisible()
+      map.fitBounds([[o, s2], [e, n]], { padding: { ...p, bottom: panelLateral ? p.bottom : 300 }, maxZoom: 17, duration: reducir ? 0 : 900 })
+    } catch { /* noop */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navAyuda, navLista])
+
+  // Línea de la navegación: cian sólida con borde claro (la vista previa es azul punteada).
+  const lineaNav = nav?.linea && nav.linea.length > 1 ? nav.linea : null
+  useEffect(() => {
+    const map = mapObj.current
+    if (!map) return
+    const datos = {
+      type: 'Feature' as const,
+      properties: {},
+      geometry: { type: 'LineString' as const, coordinates: lineaNav ?? [] },
+    }
+    const dibujar = () => {
+      try {
+        const fuente = map.getSource('ruta-nav') as maplibregl.GeoJSONSource | undefined
+        if (fuente) {
+          fuente.setData(datos)
+          return
+        }
+        if (!lineaNav) return
+        map.addSource('ruta-nav', { type: 'geojson', data: datos })
+        map.addLayer({
+          id: 'ruta-nav-borde',
+          type: 'line',
+          source: 'ruta-nav',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': '#0B1A2B', 'line-width': 10, 'line-opacity': 0.85 },
+        })
+        map.addLayer({
+          id: 'ruta-nav',
+          type: 'line',
+          source: 'ruta-nav',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': '#22D3EE', 'line-width': 5, 'line-blur': 0.5 },
+        })
+      } catch { /* noop */ }
+    }
+    try {
+      if (map.isStyleLoaded()) dibujar()
+      else map.once('load', dibujar)
+    } catch { /* noop */ }
+  }, [lineaNav, estiloKey])
 
   // Lo seleccionado, si sigue existiendo (un aviso puede vencer mientras se mira).
   // Desde 768 px los controles van en un panel lateral y la tarjeta del lugar vive dentro de él;
@@ -2089,14 +2195,7 @@ export default function Usuario() {
       item={itemMapa}
       distanciaM={distanciaItem}
       onCerrar={() => setSeleccionMapa(null)}
-      onComoLlegar={
-        !rutaActiva && !acomp
-          ? (l) => {
-              setSeleccionMapa(null)
-              previsualizar(l.lat, l.lng, l.nombre)
-            }
-          : null
-      }
+      onComoLlegar={!rutaActiva && !acomp ? iniciarNavAyuda : null}
       onEliminar={(id) => void eliminarReporte(id)}
     />
   )
@@ -2475,6 +2574,67 @@ export default function Usuario() {
                   {!panelLateral && tarjetaLugar && (
                     <div className="pointer-events-auto mx-auto w-full max-w-[420px] min-h-0 overflow-y-auto overscroll-contain rounded-[20px] scrollbar-hide">
                       {tarjetaLugar}
+                    </div>
+                  )}
+
+                  {/* Navegación directa a un lugar de ayuda: destino, lo que falta y cómo salir */}
+                  {navAyuda && nav && !rutaActiva && (
+                    <div
+                      className="pointer-events-auto mx-auto w-full max-w-[420px] shrink-0 rounded-[20px] border border-cyan-400/25 bg-[#0F1626]/95 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-xl"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      {nav.estado === 'llegaste' ? (
+                        <div className="flex items-center gap-3">
+                          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-300" aria-hidden>
+                            <CheckCircle2 size={22} />
+                          </span>
+                          <p className="min-w-0 flex-1 text-[15px] font-bold leading-snug text-white">Has llegado a {navAyuda.nombre}</p>
+                          <button
+                            type="button"
+                            onClick={() => setNavAyuda(null)}
+                            className="h-11 shrink-0 rounded-xl bg-emerald-600 px-4 text-[14px] font-bold text-white transition-colors duration-200 hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                          >
+                            Terminar
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-3">
+                          <span
+                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl"
+                            style={{ backgroundColor: `${COLOR_AYUDA[navAyuda.tipo]}26`, color: COLOR_AYUDA[navAyuda.tipo] }}
+                            aria-hidden
+                          >
+                            <Navigation size={20} />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[15px] font-bold leading-snug text-white">{navAyuda.nombre}</p>
+                            <p className="text-[13px] leading-snug text-[#94A3B8] tabular-nums">
+                              {nav.estado === 'calculando'
+                                ? 'Calculando ruta…'
+                                : `${nav.restanteM < 1000 ? `${Math.round(nav.restanteM / 10) * 10} m` : `${(nav.restanteM / 1000).toFixed(1).replace('.', ',')} km`} · ~${nav.minutosPie} min a pie${nav.lineaRecta ? ' · en línea recta' : ''}`}
+                            </p>
+                          </div>
+                          <a
+                            href={urlMapasExternos(navAyuda)}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`Abrir ${navAyuda.nombre} en tu app de mapas`}
+                            title="Abrir en GPS externo"
+                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.12] text-slate-100 transition-colors duration-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                          >
+                            <ExternalLink size={17} aria-hidden />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => setNavAyuda(null)}
+                            aria-label="Cancelar ruta"
+                            className="h-11 shrink-0 rounded-xl border border-white/[0.12] px-3 text-[13px] font-semibold text-slate-100 transition-colors duration-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 

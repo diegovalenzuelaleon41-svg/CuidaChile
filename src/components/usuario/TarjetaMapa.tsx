@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Building2, ExternalLink, Navigation, Phone, RotateCw, Shield, Trash2, X, type LucideIcon } from 'lucide-react'
 import { CATEGORIAS_REPORTE, ETIQUETA_CATEGORIA, type CategoriaReporte, type EstadoReporte } from '../../lib/reportes'
 import { ETIQUETA_AYUDA, type LugarAyuda } from '../../lib/lugaresAyuda'
-import { distanciaTexto, ICONO_AYUDA } from '../../lib/entorno'
+import { COLOR_AYUDA, distanciaTexto, ICONO_AYUDA, urlMapasExternos } from '../../lib/entorno'
 import { useFotoLugar } from '../../hooks/useFotoLugar'
 import { olvidarFoto } from '../../lib/fotoLugar'
 
@@ -118,31 +118,11 @@ export default function TarjetaMapa({
 
 /* ── Lugar de ayuda: tarjeta con foto real de la calle (Mapillary) ─────────────────────────── */
 
-/**
- * Color del badge por tipo de lugar: salud en cian, policía en azul, bomberos en naranja.
- * Sobre el fondo del badge (slate-950 al 75 %) todos superan 4,5:1.
- */
-const COLOR_AYUDA: Record<LugarAyuda['tipo'], string> = {
-  carabineros: '#60A5FA',
-  pdi: '#60A5FA',
-  salud: '#22D3EE',
-  bomberos: '#FB923C',
-}
-
 const NUMERO_EMERGENCIA: Record<LugarAyuda['tipo'], string> = {
   carabineros: '133',
   pdi: '134',
   salud: '131',
   bomberos: '132',
-}
-
-/** Apple Maps en iPhone/iPad; Google Maps en el resto. Abre la ruta al lugar en la app externa. */
-function urlMapasExternos(l: LugarAyuda) {
-  const destino = `${l.lat},${l.lng}`
-  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-  return ios
-    ? `https://maps.apple.com/?daddr=${destino}&q=${encodeURIComponent(l.nombre)}`
-    : `https://www.google.com/maps/dir/?api=1&destination=${destino}`
 }
 
 function mesAnio(iso: string | null) {
@@ -287,9 +267,10 @@ function TarjetaAyuda({
             <button
               type="button"
               onClick={() => onComoLlegar(l)}
+              aria-label={`Cómo ir a ${l.nombre} con el GPS de CuidaChile`}
               className={`flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-[#2563EB] text-sm font-bold text-white transition-colors duration-200 hover:bg-[#1D4ED8] active:scale-[0.98] ${FOCO}`}
             >
-              <Navigation size={16} aria-hidden /> Cómo llegar
+              <Navigation size={16} aria-hidden /> Cómo ir
             </button>
           ) : (
             <a

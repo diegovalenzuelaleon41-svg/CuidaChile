@@ -21,6 +21,8 @@ export interface PuntoAyuda {
   lng: number
   lat: number
   icono: string
+  /** Color del tipo: cian salud, azul policía, naranja bomberos (lib/entorno COLOR_AYUDA). */
+  color: string
 }
 
 export type SeleccionMapa = { tipo: 'aviso' | 'ayuda'; id: string } | null
@@ -28,6 +30,11 @@ export type SeleccionMapa = { tipo: 'aviso' | 'ayuda'; id: string } | null
 const CYAN = '#22D3EE'
 const AMBAR = '#F59E0B'
 const FONDO_AYUDA = '#0B1A2B'
+
+/** Radio del halo del lugar elegido en reposo (sin animación). */
+const RADIO_HALO = 24
+/** Medio lado del área táctil alrededor del dedo: pin de 26 px + 2×12 px ≈ 50 px. */
+const HOLGURA_TOQUE = 12
 
 const CAPAS_CLICK = ['cc-avisos-pin', 'cc-ayuda-pin', 'cc-avisos-cluster', 'cc-ayuda-cluster']
 
@@ -67,26 +74,66 @@ function datosZonas(avisos: PuntoAviso[]) {
   )
 }
 
-function datosAyuda(ayuda: PuntoAyuda[]) {
+/** sel: 1 si es el lugar elegido · destino: 1 si es el destino de la navegación en curso. */
+function datosAyuda(ayuda: PuntoAyuda[], idSel = '', idDestino = '') {
   return coleccion(
     ayuda.map((p) => ({
       type: 'Feature',
-      properties: { id: p.id, icono: idIcono(p.icono) },
+      properties: { id: p.id, icono: idIcono(p.icono), color: p.color, sel: p.id === idSel || p.id === idDestino ? 1 : 0, destino: p.id === idDestino ? 1 : 0 },
       geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
     })),
   )
 }
 
+/**
+ * Estilo de los lugares de ayuda: disco oscuro con borde del color de su tipo e ícono blanco.
+ * El elegido crece, lleva borde blanco y un halo de su color que late (efecto de pulso). El destino
+ * de una navegación queda además relleno de su color.
+ */
+function estilizarAyuda(map: maplibregl.Map) {
+  const paint = (capa: string, props: Record<string, unknown>) => {
+    if (!map.getLayer(capa)) return
+    for (const [k, v] of Object.entries(props)) map.setPaintProperty(capa, k as never, v as never)
+  }
+  const layout = (capa: string, props: Record<string, unknown>) => {
+    if (!map.getLayer(capa)) return
+    for (const [k, v] of Object.entries(props)) map.setLayoutProperty(capa, k as never, v as never)
+  }
+  const elegido = ['==', ['get', 'sel'], 1]
+  paint('cc-ayuda-sel', {
+    'circle-radius': RADIO_HALO,
+    'circle-color': ['coalesce', ['get', 'color'], CYAN],
+    'circle-opacity': 0.22,
+    'circle-stroke-color': ['coalesce', ['get', 'color'], CYAN],
+    'circle-stroke-width': 2,
+    'circle-stroke-opacity': 0.9,
+  })
+  layout('cc-ayuda-pin', { 'circle-sort-key': ['coalesce', ['get', 'sel'], 0] })
+  paint('cc-ayuda-pin', {
+    'circle-radius': ['case', elegido, 17, 13],
+    'circle-color': ['case', ['==', ['get', 'destino'], 1], ['coalesce', ['get', 'color'], CYAN], FONDO_AYUDA],
+    'circle-stroke-color': ['case', elegido, '#ffffff', ['coalesce', ['get', 'color'], CYAN]],
+    'circle-stroke-width': ['case', elegido, 3, 2],
+  })
+  layout('cc-ayuda-icono', {
+    'icon-size': ['case', elegido, 0.78, 0.6],
+    'symbol-sort-key': ['coalesce', ['get', 'sel'], 0],
+  })
+}
+
 /** Vuelca los datos y la selección en las fuentes, si ya existen. */
-function aplicarDatos(map: maplibregl.Map | null, d: { avisos: PuntoAviso[]; ayuda: PuntoAyuda[]; seleccion: SeleccionMapa }) {
+function aplicarDatos(
+  map: maplibregl.Map | null,
+  d: { avisos: PuntoAviso[]; ayuda: PuntoAyuda[]; seleccion: SeleccionMapa; destino: string | null },
+) {
   if (!map) return
   try {
     const fuente = (id: string) => map.getSource(id) as maplibregl.GeoJSONSource | undefined
     fuente('cc-avisos')?.setData(datosAvisos(d.avisos))
     fuente('cc-avisos-zona')?.setData(datosZonas(d.avisos))
-    fuente('cc-ayuda')?.setData(datosAyuda(d.ayuda))
     const idAviso = d.seleccion?.tipo === 'aviso' ? d.seleccion.id : ''
-    const idAyuda = d.seleccion?.tipo === 'ayuda' ? d.seleccion.id : ''
+    const idAyuda = d.seleccion?.tipo === 'ayuda' ? d.seleccion.id : d.destino ?? ''
+    fuente('cc-ayuda')?.setData(datosAyuda(d.ayuda, idAyuda, d.destino ?? ''))
     if (map.getLayer('cc-avisos-sel')) map.setFilter('cc-avisos-sel', ['==', ['get', 'id'], idAviso])
     if (map.getLayer('cc-ayuda-sel')) map.setFilter('cc-ayuda-sel', ['==', ['get', 'id'], idAyuda])
   } catch {
@@ -119,6 +166,7 @@ export function useCapasExplora({
   avisos,
   ayuda,
   seleccion,
+  destino = null,
   onSeleccion,
 }: {
   mapaRef: RefObject<maplibregl.Map | null>
@@ -127,12 +175,14 @@ export function useCapasExplora({
   avisos: PuntoAviso[]
   ayuda: PuntoAyuda[]
   seleccion: SeleccionMapa
+  /** id del lugar de ayuda al que se navega: queda marcado como destino aunque se cierre la tarjeta. */
+  destino?: string | null
   onSeleccion: (s: SeleccionMapa) => void
 }) {
-  const datosRef = useRef({ avisos, ayuda, seleccion })
+  const datosRef = useRef({ avisos, ayuda, seleccion, destino })
   const onSeleccionRef = useRef(onSeleccion)
   useEffect(() => {
-    datosRef.current = { avisos, ayuda, seleccion }
+    datosRef.current = { avisos, ayuda, seleccion, destino }
     onSeleccionRef.current = onSeleccion
   })
 
@@ -196,27 +246,17 @@ export function useCapasExplora({
           grupo('cc-ayuda-cluster', 'cc-ayuda', CYAN, FONDO_AYUDA)
           grupo('cc-avisos-cluster', 'cc-avisos', AMBAR, 'rgba(245,158,11,0.85)')
 
-          // Ayuda: disco oscuro con borde cian e ícono blanco.
-          map.addLayer({
-            id: 'cc-ayuda-sel',
-            type: 'circle',
-            source: 'cc-ayuda',
-            filter: ['==', ['get', 'id'], ''],
-            paint: { 'circle-radius': 20, 'circle-color': 'rgba(34,211,238,0.18)', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 },
-          })
-          map.addLayer({
-            id: 'cc-ayuda-pin',
-            type: 'circle',
-            source: 'cc-ayuda',
-            filter: ['!', ['has', 'point_count']],
-            paint: { 'circle-radius': 13, 'circle-color': FONDO_AYUDA, 'circle-stroke-color': CYAN, 'circle-stroke-width': 2 },
-          })
+          // Ayuda: disco oscuro con borde del color de su tipo e ícono blanco. El elegido crece,
+          // lleva borde blanco y un halo de su color que late (ver efecto de pulso). El destino de
+          // una navegación queda además relleno de su color.
+          map.addLayer({ id: 'cc-ayuda-sel', type: 'circle', source: 'cc-ayuda', filter: ['==', ['get', 'id'], ''] })
+          map.addLayer({ id: 'cc-ayuda-pin', type: 'circle', source: 'cc-ayuda', filter: ['!', ['has', 'point_count']] })
           map.addLayer({
             id: 'cc-ayuda-icono',
             type: 'symbol',
             source: 'cc-ayuda',
             filter: ['!', ['has', 'point_count']],
-            layout: { 'icon-image': ['get', 'icono'], 'icon-size': 0.6, 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+            layout: { 'icon-image': ['get', 'icono'], 'icon-allow-overlap': true, 'icon-ignore-placement': true },
           })
 
           // Avisos: disco del color de su gravedad, más grande si es grave.
@@ -256,6 +296,9 @@ export function useCapasExplora({
             paint: { 'icon-opacity': ['get', 'op'] },
           })
         }
+        // Siempre, también si las capas ya existían (recarga en caliente, mapa que sobrevivió a un
+        // cambio de versión): así el lugar elegido se marca con el estilo vigente.
+        estilizarAyuda(map)
         void cargarIconosMapa(map)
         aplicarDatos(map, datosRef.current)
       } catch {
@@ -266,7 +309,15 @@ export function useCapasExplora({
     const alTocar = (e: maplibregl.MapMouseEvent) => {
       let f: maplibregl.MapGeoJSONFeature | undefined
       try {
-        f = map.queryRenderedFeatures(e.point, { layers: CAPAS_CLICK.filter((id) => map.getLayer(id)) })[0]
+        // Un recuadro alrededor del dedo en vez de un píxel: el área táctil llega a ~50 px.
+        const { x, y } = e.point
+        f = map.queryRenderedFeatures(
+          [
+            [x - HOLGURA_TOQUE, y - HOLGURA_TOQUE],
+            [x + HOLGURA_TOQUE, y + HOLGURA_TOQUE],
+          ],
+          { layers: CAPAS_CLICK.filter((id) => map.getLayer(id)) },
+        )[0]
       } catch {
         f = undefined
       }
@@ -278,9 +329,22 @@ export function useCapasExplora({
       if (capa.endsWith('-cluster')) {
         const fuente = map.getSource(capa === 'cc-avisos-cluster' ? 'cc-avisos' : 'cc-ayuda') as maplibregl.GeoJSONSource
         const centro = (f.geometry as unknown as { coordinates: [number, number] }).coordinates
+        const idGrupo = f.properties?.cluster_id as number
         void fuente
-          .getClusterExpansionZoom(f.properties?.cluster_id as number)
-          .then((z) => map.easeTo({ center: centro, zoom: Math.min(z + 0.5, 17), duration: 500 }))
+          .getClusterExpansionZoom(idGrupo)
+          .then(async (z) => {
+            // Lugares casi en el mismo punto (p. ej. dos entradas del mismo hospital): acercar no
+            // los separa, así que el toque elige el primero en vez de quedarse haciendo zoom.
+            if (z > 16 || map.getZoom() >= 16) {
+              const [hoja] = await fuente.getClusterLeaves(idGrupo, 1, 0)
+              const id = hoja?.properties?.id as string | undefined
+              if (id) {
+                onSeleccionRef.current({ tipo: capa === 'cc-avisos-cluster' ? 'aviso' : 'ayuda', id })
+                return
+              }
+            }
+            map.easeTo({ center: centro, zoom: Math.min(z + 0.5, 17), duration: 500 })
+          })
           .catch(() => {})
         return
       }
@@ -314,6 +378,45 @@ export function useCapasExplora({
 
   // Datos o selección nuevos: solo se cambian las fuentes.
   useEffect(() => {
-    aplicarDatos(mapaRef.current, { avisos, ayuda, seleccion })
-  }, [mapaRef, avisos, ayuda, seleccion])
+    aplicarDatos(mapaRef.current, { avisos, ayuda, seleccion, destino })
+  }, [mapaRef, avisos, ayuda, seleccion, destino])
+
+  // Halo que late alrededor del lugar elegido (o del destino): crece y se desvanece cada 1,6 s.
+  // Solo anima una capa con un único punto; con "reducir movimiento" queda fijo.
+  const hayHalo = seleccion?.tipo === 'ayuda' || destino != null
+  useEffect(() => {
+    const map = mapaRef.current
+    if (!map || !listo || !hayHalo) return
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    let cuadro = 0
+    let ultimo = 0
+    const inicio = performance.now()
+    const latir = (t: number) => {
+      cuadro = requestAnimationFrame(latir)
+      if (t - ultimo < 33) return // ~30 fps: de sobra para un halo
+      ultimo = t
+      const fase = ((t - inicio) % 1600) / 1600
+      const suave = 1 - (1 - fase) ** 3 // desacelera al crecer
+      try {
+        if (!map.getLayer('cc-ayuda-sel')) return
+        map.setPaintProperty('cc-ayuda-sel', 'circle-radius', 20 + suave * 14)
+        map.setPaintProperty('cc-ayuda-sel', 'circle-opacity', 0.3 * (1 - fase))
+        map.setPaintProperty('cc-ayuda-sel', 'circle-stroke-opacity', 0.9 * (1 - fase))
+      } catch {
+        /* estilo cambiando */
+      }
+    }
+    cuadro = requestAnimationFrame(latir)
+    return () => {
+      cancelAnimationFrame(cuadro)
+      try {
+        if (!map.getLayer('cc-ayuda-sel')) return
+        map.setPaintProperty('cc-ayuda-sel', 'circle-radius', RADIO_HALO)
+        map.setPaintProperty('cc-ayuda-sel', 'circle-opacity', 0.22)
+        map.setPaintProperty('cc-ayuda-sel', 'circle-stroke-opacity', 0.9)
+      } catch {
+        /* mapa destruido */
+      }
+    }
+  }, [mapaRef, listo, estiloKey, hayHalo])
 }
