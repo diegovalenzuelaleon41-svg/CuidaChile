@@ -917,3 +917,26 @@ button:active > .icono-alerta {
     animation: none;
   }
 }
+
+/* Skeleton de la foto de "Ayuda cercana": brillo que recorre el área mientras llega la imagen. */
+@keyframes skeleton-foto {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+.skeleton-foto {
+  overflow: hidden;
+  background: rgb(30 41 59);
+}
+.skeleton-foto::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(148, 163, 184, 0.14), transparent);
+  animation: skeleton-foto 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-foto::after {
+    animation: none;
+    opacity: 0.5;
+  }
+}
