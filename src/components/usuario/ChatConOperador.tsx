@@ -25,6 +25,8 @@ interface Props {
   otroEscribiendo?: boolean
   /** Avisar al operador que el ciudadano está escribiendo. */
   onEscribiendo?: () => void
+  /** Agregar el teléfono que pidió el operador. Sin definir: ya lo tiene. */
+  onAgregarTelefono?: () => void
 }
 
 /**
@@ -42,6 +44,7 @@ export default function ChatConOperador({
   sobreSOS = false,
   otroEscribiendo = false,
   onEscribiendo,
+  onAgregarTelefono,
 }: Props) {
   const [texto, setTexto] = useState('')
   const [enviando, setEnviando] = useState(false)
@@ -146,6 +149,11 @@ export default function ChatConOperador({
                     }`}
                   >
                     <span className="whitespace-pre-wrap">{m.contenido}</span>
+                    {m.accion === 'solicitar_telefono' && onAgregarTelefono && (
+                      <button type="button" onClick={onAgregarTelefono} className="btn-primary mt-2 min-h-11 w-full text-[14px]">
+                        Agregar mi teléfono
+                      </button>
+                    )}
                   </div>
                   <span className="mt-0.5 px-1 text-[10px] tabular-nums text-faint dark:text-slate-500">{fmtHora(m.creado_en)}</span>
                 </div>

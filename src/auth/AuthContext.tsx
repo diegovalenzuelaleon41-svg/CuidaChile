@@ -3,6 +3,13 @@ import type { PostgrestError, Session, User } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
 import { esEstadoOperadorValido, esRolValido, type EstadoOperador, type Rol } from '../lib/roles'
 
+/** Datos del registro que la base de datos copia a perfil al crear la cuenta. */
+export interface DatosRegistro {
+  telefono?: string
+  comuna?: string
+  terminos_version?: string
+}
+
 interface SignUpResult {
   error: string | null
   needsConfirmation: boolean
@@ -31,7 +38,7 @@ interface AuthContextValue {
   /** Asigna el rol una única vez. Devuelve un mensaje de error o null. */
   asignarRol: (rol: Rol) => Promise<string | null>
   signIn: (email: string, password: string) => Promise<string | null>
-  signUp: (email: string, password: string, fullName: string) => Promise<SignUpResult>
+  signUp: (email: string, password: string, fullName: string, datos?: DatosRegistro) => Promise<SignUpResult>
   signOut: () => Promise<void>
 }
 
@@ -160,12 +167,14 @@ function AuthProvider({ children }: { children: ReactNode }) {
     return error ? error.message : null
   }
 
-  async function signUp(email: string, password: string, fullName: string): Promise<SignUpResult> {
+  async function signUp(email: string, password: string, fullName: string, datos: DatosRegistro = {}): Promise<SignUpResult> {
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
-        data: { full_name: fullName },
+        // crear_perfil_usuario_nuevo() los copia a perfil: sin sesión (correo por
+        // confirmar) el cliente todavía no puede escribir ahí.
+        data: { ...datos, full_name: fullName },
         // El enlace del correo de confirmación vuelve al resolvedor de rol.
         emailRedirectTo: `${window.location.origin}/auth/callback`,
       }

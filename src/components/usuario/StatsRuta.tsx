@@ -25,7 +25,7 @@ export default function StatsRuta({ elapsed, conRuta, acc, nContactos }: Props) 
     {
       icon: Users,
       titulo: 'Círculo',
-      valor: `${nContactos}/5`,
+      valor: String(nContactos),
       nota: nContactos > 0 ? 'contactos activos' : 'agrega contactos',
     },
   ]

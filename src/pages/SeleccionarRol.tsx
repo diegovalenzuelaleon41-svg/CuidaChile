@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate } from 'react-router-dom'
 import { Footprints, Headset, ArrowRight, Sun, Moon, AlertCircle, Loader2, Info } from 'lucide-react'
 import Logo from '../components/Logo'
@@ -6,12 +6,28 @@ import { PantallaError } from '../components/EstadoPantalla'
 import { useTheme } from '../hooks/useTheme'
 import { useAuth } from '../auth/AuthContext'
 import { rutaPorRol, type Rol } from '../lib/roles'
+import { supabase } from '../lib/supabase'
+import { celularE164 } from '../lib/telefono'
+import { CampoCelular, guardarTelefono } from '../components/usuario/TelefonoPerfil'
 
 export default function SeleccionarRol() {
   const { esOscuro, toggleTheme } = useTheme()
-  const { rol, estadoOperador, rolLoading, rolError, recargarRol, asignarRol } = useAuth()
+  const { user, rol, estadoOperador, rolLoading, rolError, recargarRol, asignarRol } = useAuth()
   const [enviando, setEnviando] = useState<Rol | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Quien entra con Google llega sin teléfono: se pide aquí para que la central pueda llamarlo.
+  const [faltaTelefono, setFaltaTelefono] = useState(false)
+  const [digitos, setDigitos] = useState('')
+  const [errorTel, setErrorTel] = useState<string | null>(null)
+  const uid = user?.id
+  useEffect(() => {
+    if (!uid) return
+    let vivo = true
+    void supabase.from('perfil').select('telefono').eq('id', uid).maybeSingle().then(({ data, error }) => {
+      if (vivo && !error) setFaltaTelefono(!data?.telefono)
+    })
+    return () => { vivo = false }
+  }, [uid])
 
   // El rol es definitivo: quien ya lo tiene nunca vuelve a ver esta pantalla.
   // También cubre el momento justo después de elegir: asignarRol actualiza el
@@ -21,8 +37,22 @@ export default function SeleccionarRol() {
   if (rolError) return <PantallaError mensaje={rolError} onReintentar={recargarRol} />
 
   async function manejarSeleccion(nuevo: Rol) {
-    setEnviando(nuevo)
     setError(null)
+    const tel = celularE164(digitos)
+    if (nuevo === 'usuario' && faltaTelefono && !tel) {
+      setErrorTel(digitos ? 'Deben ser 8 dígitos después del 9.' : 'Escribe tu celular para continuar.')
+      document.getElementById('tel-rol')?.focus()
+      return
+    }
+    setEnviando(nuevo)
+    if (nuevo === 'usuario' && faltaTelefono && tel && uid) {
+      const errTel = await guardarTelefono(uid, tel)
+      if (errTel) {
+        setEnviando(null)
+        setErrorTel(errTel)
+        return
+      }
+    }
     const err = await asignarRol(nuevo)
     setEnviando(null)
     if (err) setError(err)
@@ -74,6 +104,12 @@ export default function SeleccionarRol() {
           <p className="mt-2 text-[14px] leading-relaxed text-[#64748B] dark:text-slate-400 flex-1">
             Activa tu ruta, comparte tu ubicación y mantén a tus contactos tranquilos.
           </p>
+          {faltaTelefono && (
+            <div className="mt-5">
+              <CampoCelular id="tel-rol" digitos={digitos} error={errorTel} onDigitos={(d) => { setDigitos(d); setErrorTel(null) }} />
+              <p className="mt-1.5 text-[12px] text-[#64748B] dark:text-slate-400">Solo lo ve el operador que atiende tu caso.</p>
+            </div>
+          )}
           <button
             type="button"
             onClick={() => manejarSeleccion('usuario')}

@@ -3,7 +3,8 @@ import type { RealtimeChannel } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
 import { MAX_MENSAJE, type MensajeChat } from '../lib/acompanamientos'
 
-const COLUMNAS = 'id, acompanamiento_id, alerta_id, emisor_id, emisor_rol, contenido, creado_en'
+// '*': `accion` llega con la migración 20261229000000; pedirla por nombre rompería el chat sin ella.
+const COLUMNAS = '*'
 
 /** A qué pertenece el chat: una Ruta Segura o una alerta SOS. */
 export type CampoChat = 'acompanamiento_id' | 'alerta_id'

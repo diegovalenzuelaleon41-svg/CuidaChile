@@ -30,7 +30,8 @@ const SECCIONES: { titulo: string; parrafos: string[] }[] = [
   {
     titulo: 'Quién ve tus datos',
     parrafos: [
-      'Los operadores aprobados de la central ven tu nombre, tu teléfono y tu ubicación en vivo mientras atienden tu ruta o tu alerta.',
+      'Los operadores aprobados de la central ven tu nombre y tu ubicación en vivo mientras atienden tu ruta o tu alerta.',
+      'Solo el operador que atiende tu caso puede ver tu teléfono y el de tus contactos prioritarios, para llamarte o avisarles. Cada vez que lo hace queda registrado.',
       'Si compartes un link de seguimiento, quien lo tenga ve tu primer nombre y tu ubicación mientras la ruta o la alerta sigan abiertas, y como máximo 12 horas. Después el link solo dice que terminó.',
       'Quien acompaña desde el link deja el nombre que escriba y un identificador anónimo de su navegador. Tú ves ese nombre mientras su página siga abierta; esa persona no ve nada más que el link. Si terminas la ruta con «Llegué», el link muestra la hora en que llegaste, sin tu ubicación.',
       'No vendemos tus datos ni los usamos para publicidad.',

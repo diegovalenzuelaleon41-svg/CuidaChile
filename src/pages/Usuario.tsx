@@ -9,6 +9,7 @@ maplibregl.config.WORKER_URL = mapWorkerUrl
 import {
   Briefcase, CheckCircle2, ChevronRight, Clock3, Crosshair, Home, KeyRound, LocateFixed, MapPin, MapPinned,
   Copy, EyeOff, Heart, List, MessageCircle, Minus, Moon, Navigation, Plus, Search, ExternalLink, Share2, ShieldCheck, Star, Sun, Vibrate, Volume2, VolumeX, X, Zap,
+  Phone,
 } from 'lucide-react'
 import {
   callar,
@@ -73,6 +74,8 @@ import {
 import PantallaSOS, { type EstadoPantallaSOS } from '../components/usuario/PantallaSOS'
 import { useLinterna, useSirena } from '../hooks/useAutoproteccion'
 import { ModalCrearPin, ModalPinCoaccion, ModalPinPerfil } from '../components/usuario/PinSeguridad'
+import { ModalTelefono } from '../components/usuario/TelefonoPerfil'
+import { formatearTelefono } from '../lib/telefono'
 import { consultarTienePin, consultarTienePinCoaccion, tomarMarcaRestablecerPin } from '../lib/pin'
 
 // Reporte comunitario: pin visible 6 h; a las 2 h se atenúa a amarillo.
@@ -400,13 +403,21 @@ export default function Usuario() {
 
 
   // Perfil
+  /** undefined = aún no se sabe (o no se pudo leer): no se le pide nada. */
+  const [telefono, setTelefono] = useState<string | null | undefined>(undefined)
+  const [modalTelefono, setModalTelefono] = useState<'perfil' | 'pedido' | null>(null)
+  /** "Ahora no": no se vuelve a pedir hasta la próxima sesión. */
+  const [telefonoPospuesto, setTelefonoPospuesto] = useState(() => {
+    try { return sessionStorage.getItem('cuida:telefono-pospuesto') === '1' } catch { return false }
+  })
   useEffect(() => {
     if (!user) return
     let vivo = true
     ;(async () => {
       try {
-        const { data } = await supabase.from('perfil').select('nombre').eq('id', user.id).maybeSingle()
+        const { data } = await supabase.from('perfil').select('nombre, telefono').eq('id', user.id).maybeSingle()
         if (vivo && data?.nombre) setNombre(data.nombre)
+        if (vivo && data) setTelefono(data.telefono || null)
       } catch { /* noop */ }
     })()
     return () => { vivo = false }
@@ -2783,6 +2794,23 @@ export default function Usuario() {
                     </div>
                   </section>
                   <StatsRuta elapsed={elapsedTxt} conRuta={!!rutaActiva} acc={acc} nContactos={contactos.length} />
+                  {telefono !== undefined && (
+                    <button
+                      onClick={() => setModalTelefono('perfil')}
+                      className="card w-full p-4 flex items-center gap-3 text-left hover:bg-canvas dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <span className="w-10 h-10 rounded-xl bg-brand-50 dark:bg-slate-800 text-brand-600 dark:text-[#93C5FD] flex items-center justify-center shrink-0">
+                        <Phone size={19} />
+                      </span>
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-[14px] font-semibold text-heading dark:text-white">Tu teléfono</span>
+                        <span className={`block text-[12px] ${telefono ? 'text-muted dark:text-slate-400' : 'font-semibold text-amber-700 dark:text-amber-300'}`}>
+                          {telefono ? formatearTelefono(telefono) : 'Falta: la central no podrá llamarte'}
+                        </span>
+                      </span>
+                      <ChevronRight size={18} className="text-faint dark:text-slate-500 shrink-0" />
+                    </button>
+                  )}
                   <div className="card w-full p-4">
                     <p className="text-[14px] font-semibold text-heading dark:text-white">Mis lugares</p>
                     <p className="text-[12px] text-muted dark:text-slate-400">Para iniciar la ruta con un toque. Solo tú los ves.</p>
@@ -3034,6 +3062,7 @@ export default function Usuario() {
             onEnviar={chat.enviar}
             otroEscribiendo={chat.otroEscribiendo}
             onEscribiendo={chat.avisarEscribiendo}
+            onAgregarTelefono={telefono ? undefined : () => setModalTelefono('pedido')}
           />
         )}
         </>
@@ -3236,6 +3265,7 @@ export default function Usuario() {
           onEnviar={chatSOS.enviar}
           otroEscribiendo={chatSOS.otroEscribiendo}
           onEscribiendo={chatSOS.avisarEscribiendo}
+          onAgregarTelefono={telefono ? undefined : () => setModalTelefono('pedido')}
           sobreSOS
         />
       )}
@@ -3249,6 +3279,27 @@ export default function Usuario() {
             void activarSOS()
           }}
           onCancelar={() => setCuentaSOS(null)}
+        />
+      )}
+
+      {/* Cuentas sin teléfono: se pide al entrar, sin bloquear y nunca durante un SOS o una ruta */}
+      {user && (modalTelefono || (
+        telefono === null && !telefonoPospuesto && tienePin && !showSosModal && !sos.abierta && !cuentaSOS && !acomp && !rutaActiva
+      )) && (
+        <ModalTelefono
+          uid={user.id}
+          actual={telefono ?? null}
+          pedido={modalTelefono === 'pedido'}
+          onGuardado={(t) => {
+            setTelefono(t)
+            setModalTelefono(null)
+            setAviso('Teléfono guardado.')
+          }}
+          onCerrar={() => {
+            setModalTelefono(null)
+            setTelefonoPospuesto(true)
+            try { sessionStorage.setItem('cuida:telefono-pospuesto', '1') } catch { /* se pide de nuevo */ }
+          }}
         />
       )}
 

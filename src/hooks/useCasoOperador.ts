@@ -8,6 +8,8 @@ export interface ContextoCiudadano {
   alertas_previas: number
   ultima_alerta_previa: string | null
   contactos: number
+  /** Falta si la migración 20261229000000 no está aplicada. */
+  prioritarios?: number
 }
 
 /**

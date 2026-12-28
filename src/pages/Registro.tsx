@@ -7,6 +7,7 @@ import {
 import { useAuth } from '../auth/AuthContext'
 import { supabase } from '../lib/supabase'
 import { COMUNAS_SANTIAGO } from '../lib/comunas'
+import { celularE164, digitosTelefono } from '../lib/telefono'
 import { TERMINOS_PENDIENTES_KEY, TERMINOS_VERSION } from '../lib/terminos'
 import Logo from '../components/Logo'
 import AuthBackground from '../components/auth/AuthBackground'
@@ -29,17 +30,6 @@ const CAMPO_ERROR = 'border-red-400/60 focus:border-red-400 focus:ring-red-400/2
 const ICONO = 'pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400'
 const ENLACE =
   'font-medium text-[#22D3EE] underline-offset-4 hover:underline focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400'
-
-/**
- * Los 8 dígitos que siguen al +56 9. Acepta que peguen o autocompleten el número completo
- * ("+56 9 1234 5678", "912345678").
- */
-function digitosTelefono(texto: string) {
-  let d = texto.replace(/\D/g, '')
-  if (d.length > 8) d = d.replace(/^(00)?56/, '')
-  if (d.length > 8) d = d.replace(/^9/, '')
-  return d.slice(0, 8)
-}
 
 export default function Registro() {
   const { session, signUp, user } = useAuth()
@@ -77,7 +67,8 @@ export default function Registro() {
   function validar(): Errores {
     const e: Errores = {}
     if (!nombre.trim()) e.nombre = 'Escribe tu nombre.'
-    if (telefono && telefono.length !== 8) e.telefono = 'Deben ser 8 dígitos después del 9.'
+    if (!telefono) e.telefono = 'Escribe tu celular.'
+    else if (!celularE164(telefono)) e.telefono = 'Deben ser 8 dígitos después del 9.'
     if (!comuna) e.comuna = 'Elige tu comuna.'
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) e.email = 'Escribe un correo válido, como nombre@correo.com.'
     if (password.length < 8) e.password = 'Usa al menos 8 caracteres.'
@@ -117,20 +108,24 @@ export default function Registro() {
     setError(null)
     if (mostrarErrores(validar())) return
     setBusy(true)
-    const { error: err, needsConfirmation } = await signUp(email.trim(), password, nombre.trim())
+    const { error: err, needsConfirmation } = await signUp(email.trim(), password, nombre.trim(), {
+      telefono: celularE164(telefono) ?? undefined,
+      comuna,
+      terminos_version: TERMINOS_VERSION,
+    })
     if (err) {
       setError(err)
       setBusy(false)
       return
     }
-    // Completar perfil (telefono, comuna en direccion, consentimiento).
-    // El trigger crea la fila; aquí la actualizamos si ya hay sesión.
+    // El trigger ya guarda estos datos en perfil (migración 20261228000000), haya o no sesión.
+    // Con sesión se repite aquí, por si esa migración aún no está aplicada.
     try {
       const { data } = await supabase.auth.getSession()
       const uid = data.session?.user?.id ?? user?.id
       if (uid) {
         await supabase.from('perfil').update({
-          telefono: telefono ? `+569${telefono}` : null,
+          telefono: celularE164(telefono),
           direccion: comuna || null,
           terminos_version: TERMINOS_VERSION,
           terminos_aceptado_en: new Date().toISOString(),
@@ -199,7 +194,7 @@ export default function Registro() {
 
               {/* Una columna en el teléfono. En sm+ la comuna es más ancha para que su texto entre completo. */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,146px)_minmax(0,1fr)] sm:gap-3">
-                <Grupo id="telefono" etiqueta="Teléfono" opcional error={errores.telefono}>
+                <Grupo id="telefono" etiqueta="Teléfono" error={errores.telefono}>
                   <span
                     className="pointer-events-none absolute inset-y-0 left-0 flex items-center border-r border-white/10 px-3 text-[16px] text-slate-300 sm:px-2 sm:text-[14px]"
                     aria-hidden
@@ -208,7 +203,7 @@ export default function Registro() {
                   </span>
                   <input
                     id="telefono" type="tel" inputMode="numeric" autoComplete="tel"
-                    aria-label="Teléfono celular, 8 dígitos después de +56 9 (opcional)"
+                    aria-label="Teléfono celular, 8 dígitos después de +56 9"
                     aria-invalid={!!errores.telefono} aria-describedby={errores.telefono ? 'telefono-error' : undefined}
                     value={telefono} placeholder="1234 5678"
                     onChange={(e) => { setTelefono(digitosTelefono(e.target.value)); limpiar('telefono') }}
@@ -323,10 +318,9 @@ function MensajeError({ id, texto }: { id: string; texto?: string }) {
 }
 
 /** Etiqueta + control + error. Los íconos y botones van absolutos dentro del control. */
-function Grupo({ id, etiqueta, opcional = false, error, pie, children }: {
+function Grupo({ id, etiqueta, error, pie, children }: {
   id: string
   etiqueta: string
-  opcional?: boolean
   error?: string
   pie?: ReactNode
   children: ReactNode
@@ -335,7 +329,6 @@ function Grupo({ id, etiqueta, opcional = false, error, pie, children }: {
     <div className="min-w-0">
       <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium text-slate-200">
         {etiqueta}
-        {opcional && <span className="font-normal text-slate-400"> (opcional)</span>}
       </label>
       <div className="relative">{children}</div>
       {pie}

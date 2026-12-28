@@ -57,6 +57,8 @@ import {
 } from '../hooks/useCasoOperador'
 import { SENAL_PERDIDA_MS } from '../lib/acompanamientos'
 import { useLlamadaVoz } from '../hooks/useLlamadaVoz'
+import ContactarCiudadano from '../components/operador/ContactarCiudadano'
+import { useContactoCaso } from '../hooks/useContactoCaso'
 import ControlesLlamada from '../components/llamada/ControlesLlamada'
 import { supabase } from '../lib/supabase'
 import type { Acompanamiento } from '../lib/acompanamientos'
@@ -160,6 +162,21 @@ function horaDe(iso: string) {
 
 /** Alto aprox. de la tarjeta flotante: el mapa centra el pin por encima de ella. */
 const MARGEN_TARJETA_FLOTANTE = 370
+
+/** Queda escrita en el chat para que el operador la revise y la envíe. */
+const PLANTILLA_SIN_TELEFONO = 'Hola, soy tu operador de CuidaChile. No tengo tu teléfono para llamarte. ¿Estás bien?'
+
+/**
+ * Intercala las llamadas y solicitudes con las entradas del caso. Las del caso ya son texto
+ * ("HH:MM - …"): se comparan por minutos desde la primera, para que cruzar la medianoche no las desordene.
+ */
+function ordenarBitacora(a: Alerta, eventos: { en: string; texto: string }[]): string[] {
+  if (eventos.length === 0) return a.timeline
+  const minutos = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
+  const inicio = minutos(a.timeline[0])
+  const desde = (t: string) => (minutos(t) - inicio + 1440) % 1440
+  return [...a.timeline, ...eventos.map((e) => `${horaDe(e.en)} - ${e.texto}`)].sort((x, y) => desde(x) - desde(y))
+}
 
 /** Hora con segundos (es-CL), p. ej. "12:46:16 p. m.". */
 function horaLarga(iso: string) {
@@ -621,6 +638,21 @@ export default function OperadorDashboard() {
     setVistosChat({ id: chatId, n: mensajesCiudadano })
   }
 
+  /* ── Contactar al ciudadano: teléfono, contactos prioritarios y su bitácora ── */
+  const contacto = useContactoCaso(esReal && alertaSeleccionada.estado === 'EN_PROCESO' ? alertaSeleccionada.id : null, {
+    tipo: esSOSReal ? 'alerta_id' : 'acompanamiento_id',
+    telefonoAnterior: alertaSeleccionada?.telefono,
+    onTelefonoRegistrado: () => setAviso(`${alertaSeleccionada?.nombre ?? 'El ciudadano'} agregó su teléfono. Ya puedes llamar.`),
+  })
+  const [plantilla, setPlantilla] = useState<{ texto: string; n: number; caso: string } | null>(null)
+  const escribirAlCiudadano = () => {
+    if (!alertaSeleccionada) return
+    const caso = alertaSeleccionada.id
+    setPlantilla((p) => ({ texto: PLANTILLA_SIN_TELEFONO, n: (p?.n ?? 0) + 1, caso }))
+    cambiarPanel('chat')
+    if (esMovil()) setVistaMovil('caso')
+  }
+
   const pendientesPorTab = (t: TabId) => filtrarPorTipo(alertas, t).filter((a) => a.estado === 'PENDIENTE').length
 
   /* ── Teléfono: una columna a la vez ──
@@ -630,7 +662,9 @@ export default function OperadorDashboard() {
     setVistaMovil(v)
     if (v === 'mapa') requestAnimationFrame(() => window.dispatchEvent(new Event('resize')))
   }
-  const esMovil = () => !window.matchMedia('(min-width: 1024px)').matches
+  function esMovil() {
+    return !window.matchMedia('(min-width: 1024px)').matches
+  }
 
   /* ──────────────────────────────── Render ──────────────────────────────── */
 
@@ -798,12 +832,14 @@ export default function OperadorDashboard() {
           {/* Tarjeta flotante central */}
           <div className="absolute inset-x-0 bottom-3 lg:bottom-6 z-20 flex justify-center px-3 lg:px-6">
             {sel ? (
-              <div className="relative w-full max-w-sm max-h-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900/90 backdrop-blur-lg px-4 pb-4 pt-8 lg:px-5 lg:pb-5 shadow-[0_20px_60px_rgba(0,0,0,0.6),0_0_0_1px_rgba(59,130,246,0.08)]">
+              <div className="relative w-full max-w-sm">
                 {/* Timer: hora de la solicitud */}
-                <div className="absolute -top-4 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-4 py-1.5 shadow-[0_8px_20px_rgba(0,0,0,0.5)]">
+                <div className="absolute -top-4 left-1/2 z-10 -translate-x-1/2 flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-4 py-1.5 shadow-[0_8px_20px_rgba(0,0,0,0.5)]">
                   <Clock3 size={15} strokeWidth={2.25} className="text-sky-400" />
                   <span className="text-sm font-bold tabular-nums text-white">{sel.hora}</span>
                 </div>
+                {/* El desplazamiento va aquí dentro: afuera recortaría la hora */}
+                <div className="max-h-[calc(100dvh-13rem)] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900/90 backdrop-blur-lg px-4 pb-4 pt-8 lg:px-5 lg:pb-5 shadow-[0_20px_60px_rgba(0,0,0,0.6),0_0_0_1px_rgba(59,130,246,0.08)]">
 
                 {sel.tipo === 'ACOMPANAMIENTO' ? (
                   <>
@@ -892,18 +928,18 @@ export default function OperadorDashboard() {
                     </button>
                   </div>
                 ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (sel.telefono) window.location.assign(`tel:${sel.telefono}`)
-                  }}
-                  disabled={!sel.telefono}
-                  title={sel.telefono ? sel.telefono : 'Sin teléfono registrado'}
-                  className="mt-4 w-full flex items-center justify-center gap-2 py-3 rounded-xl text-[15px] font-semibold text-white bg-blue-600 hover:bg-blue-500 hover:shadow-[0_0_24px_rgba(59,130,246,0.6)] shadow-[0_0_14px_rgba(37,99,235,0.35)] disabled:opacity-50 disabled:hover:bg-blue-600 disabled:hover:shadow-none transition-all"
-                >
-                  <Phone size={17} strokeWidth={2} /> Llamar al ciudadano
-                </button>
+                <ContactarCiudadano
+                  // Otro caso: se olvida el número mostrado del anterior.
+                  key={sel.id}
+                  contacto={contacto}
+                  nombre={sel.nombre}
+                  enAtencion={sel.estado === 'EN_PROCESO'}
+                  estadoTexto={sel.estado === 'PENDIENTE' ? 'pendiente' : 'cerrado'}
+                  coaccion={!!sel.coaccion}
+                  onEscribir={escribirAlCiudadano}
+                />
                 )}
+                </div>
               </div>
             ) : (
               <div className="flex items-center gap-4 rounded-2xl border border-slate-700 bg-slate-900/90 backdrop-blur-lg px-5 py-4 shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
@@ -995,7 +1031,6 @@ export default function OperadorDashboard() {
                 </button>
               )}
               {[
-                { icono: <Phone size={16} strokeWidth={2} />, texto: 'Llamar contacto de confianza' },
                 { icono: <HardHat size={16} strokeWidth={2} />, texto: 'Derivar a Carabineros' },
               ].map(({ icono, texto }) => (
                 <button
@@ -1055,6 +1090,8 @@ export default function OperadorDashboard() {
 
             {panelDerecho === 'chat' ? (
               <ChatCiudadano
+                key={sel?.id ?? 'ninguno'}
+                plantilla={plantilla?.caso === sel?.id ? plantilla : null}
                 sinChat={sinChat}
                 puedeEscribir={sel?.estado === 'EN_PROCESO'}
                 nombreCiudadano={sel?.nombre}
@@ -1067,7 +1104,7 @@ export default function OperadorDashboard() {
               />
             ) : sel ? (
               <ol className="ml-1.5 border-l border-slate-700 overflow-y-auto">
-                {sel.timeline.map((entrada, i, arr) => {
+                {ordenarBitacora(sel, contacto.eventos).map((entrada, i, arr) => {
                   const ultima = i === arr.length - 1
                   return (
                     <li key={i} className="relative pl-5 pb-5 last:pb-0">
@@ -1576,7 +1613,11 @@ function ContextoCiudadanoPanel({ usuarioId }: { usuarioId: string }) {
         <ContactRound size={13} className="shrink-0 text-slate-400" aria-hidden />
         <dt className="text-slate-500">Contactos:</dt>
         <dd className="flex items-center gap-1.5 text-slate-300">
-          {datos.contactos}/5 configurados
+          {datos.contactos === 0
+            ? 'ninguno agregado'
+            : `${datos.contactos} (ilimitados)`}
+          {datos.contactos > 0 && datos.prioritarios != null &&
+            ` · ${datos.prioritarios} prioritario${datos.prioritarios === 1 ? '' : 's'}`}
           {datos.contactos > 0 ? (
             <CircleCheck size={13} className="text-emerald-400" aria-label="Tiene contactos de confianza" />
           ) : (

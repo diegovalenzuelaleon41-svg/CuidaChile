@@ -25,6 +25,8 @@ interface Props {
   otroEscribiendo?: boolean
   /** Avisar al ciudadano que el operador está escribiendo. */
   onEscribiendo?: () => void
+  /** Texto para dejar escrito en el campo; `n` cambia en cada pedido. */
+  plantilla?: { texto: string; n: number } | null
 }
 
 /** Respuestas rápidas: se insertan en el campo y el operador decide si enviar. */
@@ -52,8 +54,9 @@ export default function ChatCiudadano({
   onEnviar,
   otroEscribiendo = false,
   onEscribiendo,
+  plantilla = null,
 }: Props) {
-  const [texto, setTexto] = useState('')
+  const [texto, setTexto] = useState(plantilla?.texto ?? '')
   const [enviando, setEnviando] = useState(false)
   const [errorEnvio, setErrorEnvio] = useState<string | null>(null)
   const listaRef = useRef<HTMLDivElement | null>(null)
@@ -64,6 +67,13 @@ export default function ChatCiudadano({
     const el = listaRef.current
     if (el) el.scrollTop = el.scrollHeight
   }, [mensajes.length, sinChat, otroEscribiendo])
+
+  // Plantilla pedida desde la tarjeta: queda escrita y el operador decide si enviarla.
+  useEffect(() => {
+    if (!plantilla) return
+    setTexto((prev) => prev.trim() ? prev : plantilla.texto)
+    inputRef.current?.focus()
+  }, [plantilla])
 
   /** Inserta la respuesta en el campo (no la envía): el operador revisa y presiona Enviar. */
   function insertarRespuesta(frase: string) {
@@ -163,7 +173,7 @@ export default function ChatCiudadano({
           <textarea
             id="chat-operador-texto"
             ref={inputRef}
-            rows={1}
+            rows={texto.length > 45 ? 3 : 1}
             value={texto}
             maxLength={MAX_MENSAJE}
             onChange={(e) => {

@@ -39,6 +39,8 @@ export interface MensajeChat {
   emisor_id: string | null
   emisor_rol: 'usuario' | 'operador' | 'sistema'
   contenido: string
+  /** El operador pide el teléfono: el ciudadano ve un botón para agregarlo. */
+  accion?: 'solicitar_telefono' | null
   creado_en: string
 }
 
