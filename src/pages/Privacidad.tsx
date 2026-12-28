@@ -41,7 +41,7 @@ const SECCIONES: { titulo: string; parrafos: string[] }[] = [
     parrafos: [
       'Supabase guarda la base de datos y las cuentas. Vercel publica la aplicación.',
       'Los mapas vienen de CARTO, OpenFreeMap y OpenStreetMap. Para buscar direcciones usamos Nominatim (OpenStreetMap) y para trazar rutas, OSRM: a ellos llegan las coordenadas o el texto de la búsqueda, no tu nombre.',
-      'Las fotos de calle de los lugares de ayuda vienen de Mapillary: le pedimos fotos cerca del lugar que abres (la comisaría o el hospital), no de donde estás tú.',
+      'Las fotos de calle de los lugares de ayuda vienen de Mapillary: le pedimos fotos junto al lugar que abres y, para que carguen rápido, junto a los 6 más cercanos a ti. No le enviamos tu ubicación, pero por esos lugares podría deducir en qué sector estás. Las fotos se achican con el servicio wsrv.nl, que recibe la dirección de la foto que abres.',
       'Las llamadas de voz con la central pasan por LiveKit.',
       'Toda la comunicación entre tu teléfono y estos servicios va cifrada (HTTPS).',
     ],

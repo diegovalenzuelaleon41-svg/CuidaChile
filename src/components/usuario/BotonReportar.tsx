@@ -11,7 +11,8 @@ interface Props {
 }
 
 /**
- * Acción secundaria: botón de cristal oscuro de 48 px con el ícono y el borde en ámbar.
+ * Acción secundaria: botón de cristal oscuro con el ícono y el borde en ámbar. En móvil lleva
+ * la palabra "Reportar": un triángulo solo se confundía con una alerta del mapa.
  * Vive abajo a la izquierda, frente a los controles del mapa. Al tocarlo el ícono gira y
  * destella; mantenerlo presionado muestra "Reportar algo sospechoso".
  */
@@ -60,13 +61,14 @@ export default function BotonReportar({ onClick, cantidad }: Props) {
         }}
         aria-label={`Reportar algo sospechoso. Hay ${cantidad} reportes visibles.`}
         title="Reportar algo sospechoso"
-        className="relative w-12 h-12 rounded-full bg-slate-800/80 backdrop-blur-md text-amber-400 border border-amber-400/50 flex items-center justify-center select-none [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] shadow-[0_0_14px_rgba(245,158,11,0.35),0_6px_24px_rgba(0,0,0,0.4)] hover:bg-slate-700/80 hover:shadow-[0_0_20px_rgba(245,158,11,0.6),0_6px_24px_rgba(0,0,0,0.4)] active:scale-95 transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-200/70"
+        className="relative h-11 px-3.5 gap-2 md:w-12 md:h-12 md:px-0 rounded-full bg-slate-800/80 backdrop-blur-md text-amber-400 border border-amber-400/50 flex items-center justify-center select-none [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] shadow-[0_0_14px_rgba(245,158,11,0.35),0_6px_24px_rgba(0,0,0,0.4)] hover:bg-slate-700/80 hover:shadow-[0_0_20px_rgba(245,158,11,0.6),0_6px_24px_rgba(0,0,0,0.4)] active:scale-95 transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-200/70"
       >
         {/* Destello: se reinicia en cada toque (key) */}
         {destello > 0 && (
           <span key={destello} className="destello absolute inset-0 rounded-full bg-amber-400/60" aria-hidden />
         )}
-        <TriangleAlert size={22} strokeWidth={2.5} className="relative icono-alerta" />
+        <TriangleAlert size={20} strokeWidth={2.5} className="relative shrink-0 icono-alerta" />
+        <span className="relative text-[13px] font-semibold text-amber-100 md:hidden">Reportar</span>
         {cantidad > 0 && (
           <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-bold flex items-center justify-center tabular-nums ring-2 ring-slate-900">
             {cantidad}

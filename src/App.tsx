@@ -5,6 +5,7 @@ import { ThemeProvider } from './hooks/useTheme'
 import Protected from './components/Protected'
 import RoleGuard from './components/RoleGuard'
 import PrecargaRutas from './components/PrecargaRutas'
+import ScrollArriba from './components/ScrollArriba'
 import { PantallaCarga } from './components/EstadoPantalla'
 import Landing from './pages/Landing'
 import { cargarRuta } from './rutas'
@@ -27,6 +28,7 @@ function App() {
     <AuthProvider>
       <PrecargaRutas />
       <BrowserRouter>
+        <ScrollArriba />
         <Suspense fallback={<PantallaCarga />}>
         <Routes>
           <Route path="/" element={<Landing />} />

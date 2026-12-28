@@ -1,7 +1,10 @@
 /**
  * Foto real de la calle junto a un lugar de ayuda, desde Mapillary (fotos de calle colaborativas).
  *
- * · A Mapillary llegan solo las coordenadas DEL LUGAR, nunca las del usuario (ver Privacidad).
+ * · A Mapillary llegan solo las coordenadas DE LOS LUGARES, nunca las del usuario. Ojo: al adelantar
+ *   los más cercanos (prefetchNearbyPoiPhotos) se deja ver el sector donde está. Privacidad lo dice.
+ * · Lo lento es la búsqueda (medido: 0,5 a 10 s); las imágenes tardan menos de 1 s. Por eso se
+ *   adelanta la búsqueda de los lugares cercanos en vez de esperar el toque.
  * · Es una foto de la calle cercana, no necesariamente de la fachada: la tarjeta lo dice así.
  *   Se descartan las panorámicas 360° (su miniatura suele mostrar el techo del auto que lleva la
  *   cámara) y, entre las planas, gana la que mira hacia el lugar desde ~25 m (distancia típica
@@ -19,7 +22,10 @@ const API = 'https://graph.mapillary.com/images'
 const CAMPOS = 'id,thumb_1024_url,thumb_256_url,captured_at,compass_angle,computed_compass_angle,computed_geometry,is_pano'
 /** Medio lado del recuadro de búsqueda, en grados: ±0,0005 ≈ 55 m; si no hay nada, ±0,0012 ≈ 130 m. */
 const RADIOS = [0.0005, 0.0012]
-const TIEMPO_MAX_MS = 8000
+/** Corte de red. La tarjeta no espera tanto: a los 1,5 s muestra la ilustración y sigue buscando. */
+const TIEMPO_MAX_MS = 12_000
+const MAX_ADELANTADAS = 6
+const EN_PARALELO = 3
 
 const CLAVE_CACHE = 'cuidachile.fotoLugar.v2'
 const DIA_MS = 86_400_000
@@ -145,9 +151,9 @@ function puntaje(img: ImagenMapillary, lat: number, lng: number) {
 
 /* ── API ───────────────────────────────────────────────────────────── */
 
-async function buscar(lat: number, lng: number, radio: number): Promise<ImagenMapillary[]> {
+async function buscar(lat: number, lng: number, radio: number, soloPlanas: boolean): Promise<ImagenMapillary[]> {
   const bbox = [lng - radio, lat - radio, lng + radio, lat + radio].map((n) => n.toFixed(6)).join(',')
-  const url = `${API}?fields=${CAMPOS}&bbox=${bbox}&limit=10`
+  const url = `${API}?fields=${CAMPOS}&bbox=${bbox}&limit=10${soloPlanas ? '&is_pano=false' : ''}`
   const control = new AbortController()
   const reloj = setTimeout(() => control.abort(), TIEMPO_MAX_MS)
   try {
@@ -161,19 +167,68 @@ async function buscar(lat: number, lng: number, radio: number): Promise<ImagenMa
   }
 }
 
+/** Foto ya guardada, sin esperar: permite pintarla en el primer frame. null si hay que buscarla. */
+export function leerFotoGuardada(clave: string): ResultadoFoto | null {
+  return desdeCache(clave)
+}
+
+/**
+ * Versión liviana de una foto: 640 px en WebP por el proxy público wsrv.nl, que además la guarda en
+ * su CDN (medido: 88 KB → 29 KB; ~1,8 s la primera vez que alguien la pide, ~80 ms después).
+ */
+export function urlOptimizada(url: string, ancho = 640) {
+  return `https://wsrv.nl/?url=${encodeURIComponent(url)}&w=${ancho}&output=webp&q=72`
+}
+
+/** Búsquedas en curso: si se toca un lugar que se está adelantando, se espera esa misma. */
+const enCurso = new Map<string, Promise<ResultadoFoto>>()
+
 /**
  * Busca la mejor foto de calle junto a (lat, lng). `clave` identifica el lugar en la caché.
  * Nunca lanza: devuelve 'lista', 'solo_vista', 'sin_foto' o 'error' (este último no se guarda).
  */
-export async function fetchPlacePhoto(lat: number, lng: number, clave: string): Promise<ResultadoFoto> {
+export function fetchPlacePhoto(lat: number, lng: number, clave: string): Promise<ResultadoFoto> {
   const guardada = desdeCache(clave)
-  if (guardada) return guardada
+  if (guardada) return Promise.resolve(guardada)
+  let pedido = enCurso.get(clave)
+  if (!pedido) {
+    pedido = buscarFoto(lat, lng, clave).finally(() => enCurso.delete(clave))
+    enCurso.set(clave, pedido)
+  }
+  return pedido
+}
+
+/**
+ * Adelanta las fotos de los lugares más cercanos (`pois` viene ordenado por distancia): la búsqueda
+ * y la miniatura de ~8 KB, de a 3 a la vez. La foto grande se baja solo al abrir la tarjeta.
+ * Con "ahorro de datos" no adelanta nada.
+ */
+export async function prefetchNearbyPoiPhotos(pois: { id: string; lat: number; lng: number }[]): Promise<void> {
+  if (!TOKEN) return
+  if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return
+  const cola = pois.slice(0, MAX_ADELANTADAS)
+  const trabajar = async () => {
+    for (let p = cola.shift(); p; p = cola.shift()) {
+      const r = await fetchPlacePhoto(p.lat, p.lng, p.id)
+      if (r.estado === 'lista' && r.foto.urlChica) {
+        const img = new Image()
+        img.fetchPriority = 'low'
+        img.referrerPolicy = 'no-referrer'
+        img.src = r.foto.urlChica
+      }
+    }
+  }
+  await Promise.allSettled(Array.from({ length: EN_PARALELO }, trabajar))
+}
+
+async function buscarFoto(lat: number, lng: number, clave: string): Promise<ResultadoFoto> {
   if (!TOKEN) return { estado: 'sin_foto' }
 
   try {
     let panoramica: ImagenMapillary | null = null
     for (const radio of RADIOS) {
-      const todas = await buscar(lat, lng, radio)
+      // Cerca, solo planas (la consulta más rápida); en el radio grande también panorámicas.
+      const todas = await buscar(lat, lng, radio, radio === RADIOS[0])
       const planas = todas.filter((i) => !i.is_pano && i.thumb_1024_url)
       panoramica ??= todas.find((i) => i.is_pano) ?? null
       if (planas.length === 0) continue

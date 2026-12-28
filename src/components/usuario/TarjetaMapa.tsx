@@ -1,10 +1,8 @@
-import { useState } from 'react'
-import { Building2, ExternalLink, Navigation, Phone, RotateCw, Shield, Trash2, X, type LucideIcon } from 'lucide-react'
+import { ExternalLink, Navigation, Phone, Shield, Trash2, X, type LucideIcon } from 'lucide-react'
 import { CATEGORIAS_REPORTE, ETIQUETA_CATEGORIA, type CategoriaReporte, type EstadoReporte } from '../../lib/reportes'
 import { ETIQUETA_AYUDA, type LugarAyuda } from '../../lib/lugaresAyuda'
 import { COLOR_AYUDA, distanciaTexto, ICONO_AYUDA, urlMapasExternos } from '../../lib/entorno'
-import { useFotoLugar } from '../../hooks/useFotoLugar'
-import { olvidarFoto } from '../../lib/fotoLugar'
+import PoiHeroImage from './PoiHeroImage'
 
 export type ItemMapa =
   | {
@@ -40,6 +38,7 @@ export default function TarjetaMapa({
   distanciaM,
   onCerrar,
   onComoLlegar,
+  onVerEnMapa,
   onEliminar,
 }: {
   item: ItemMapa
@@ -47,11 +46,13 @@ export default function TarjetaMapa({
   onCerrar: () => void
   /** null: hay una ruta en curso, no se puede trazar otra. */
   onComoLlegar: ((lugar: LugarAyuda) => void) | null
+  /** Acerca el mapa al lugar. */
+  onVerEnMapa: () => void
   onEliminar: (id: string) => void
 }) {
   const distancia = distanciaTexto(distanciaM)
   if (item.tipo === 'ayuda') {
-    return <TarjetaAyuda lugar={item.lugar} distancia={distancia} onCerrar={onCerrar} onComoLlegar={onComoLlegar} />
+    return <TarjetaAyuda lugar={item.lugar} distancia={distancia} onCerrar={onCerrar} onComoLlegar={onComoLlegar} onVerEnMapa={onVerEnMapa} />
   }
 
   const Icono: LucideIcon = CATEGORIAS_REPORTE.find((c) => c.id === item.categoria)?.Icono ?? Shield
@@ -125,12 +126,6 @@ const NUMERO_EMERGENCIA: Record<LugarAyuda['tipo'], string> = {
   bomberos: '132',
 }
 
-function mesAnio(iso: string | null) {
-  if (!iso) return null
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString('es-CL', { month: 'short', year: 'numeric' })
-}
-
 const FOCO = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900'
 const BOTON_CUADRADO = `flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.12] text-slate-100 transition-colors duration-200 hover:bg-white/10 active:scale-[0.97] ${FOCO}`
 
@@ -139,95 +134,31 @@ function TarjetaAyuda({
   distancia,
   onCerrar,
   onComoLlegar,
+  onVerEnMapa,
 }: {
   lugar: LugarAyuda
   distancia: string | null
   onCerrar: () => void
   onComoLlegar: ((lugar: LugarAyuda) => void) | null
+  /** Acerca el mapa al lugar. */
+  onVerEnMapa: () => void
 }) {
-  const { estado: foto, reintentar } = useFotoLugar(l)
-  const [imagenCargada, setImagenCargada] = useState(false)
-  // 0: primera URL · 1: ya se pidió una URL nueva tras un fallo · 2: tampoco cargó → placeholder
-  const [fallosImagen, setFallosImagen] = useState(0)
-
-  function imagenFallo() {
-    if (fallosImagen === 0) {
-      olvidarFoto(l.id)
-      reintentar()
-    }
-    setFallosImagen((n) => n + 1)
-  }
-
-  const mostrarImagen = foto.estado === 'lista' && fallosImagen < 2
-  const cargando = foto.estado === 'cargando' || (mostrarImagen && !imagenCargada)
-  const sinFoto = foto.estado === 'sin_foto' || (foto.estado === 'lista' && fallosImagen >= 2)
   const Icono = ICONO_AYUDA[l.tipo]
   const color = COLOR_AYUDA[l.tipo]
   const revisado = mesRevision(l.revisado_en)
-  const capturada = foto.estado === 'lista' ? mesAnio(foto.foto.capturadaEn) : null
 
   return (
     <section
-      className="tarjeta-mapa pointer-events-auto mx-auto w-full max-w-[420px] overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#0F1626]/95 text-white shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-xl"
+      className="tarjeta-mapa pointer-events-auto mx-auto w-full max-w-[420px] overflow-hidden rounded-2xl md:rounded-[20px] border border-white/[0.08] bg-[#0F1626]/95 text-white shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-xl"
       aria-label={`Ayuda cercana: ${l.nombre}`}
       aria-live="polite"
     >
-      {/* Foto hero 16/7. object-position arriba del centro: las cámaras van en autos y el borde
-          inferior de la foto suele ser el capó; así se ve más fachada y menos auto. */}
-      <div className="relative aspect-[16/7] min-h-[150px] w-full shrink-0 overflow-hidden bg-slate-800" aria-busy={cargando}>
-        {cargando && <div className="skeleton-foto absolute inset-0" role="status" aria-label="Cargando foto del lugar" />}
-
-        {mostrarImagen && (
-          <img
-            src={foto.foto.url}
-            alt={`Calle junto a ${l.nombre}`}
-            decoding="async"
-            onLoad={() => setImagenCargada(true)}
-            onError={imagenFallo}
-            className={`absolute inset-0 h-full w-full scale-[1.06] object-cover object-[50%_38%] transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              imagenCargada ? 'opacity-100' : 'opacity-0'
-            }`}
-          />
-        )}
-
-        {(sinFoto || foto.estado === 'solo_vista') && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-800 bg-[radial-gradient(rgba(148,163,184,0.12)_1px,transparent_1px)] px-6 pt-12 pb-2 text-center [background-size:16px_16px]">
-            <Building2 size={24} className="text-slate-500" aria-hidden />
-            <p className="text-xs font-medium text-slate-300">
-              {foto.estado === 'solo_vista' ? 'Vista de calle disponible' : 'Foto no disponible'}
-            </p>
-            {foto.estado === 'solo_vista' && (
-              <a
-                href={foto.enlace}
-                target="_blank"
-                rel="noreferrer"
-                className={`inline-flex h-11 items-center gap-1.5 rounded-full border border-white/15 px-4 text-xs font-semibold text-slate-100 transition-colors duration-200 hover:bg-white/10 ${FOCO}`}
-              >
-                <ExternalLink size={13} aria-hidden /> Ver vista de calle
-              </a>
-            )}
-          </div>
-        )}
-
-        {foto.estado === 'error' && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-800 px-6 pt-12 pb-2 text-center">
-            <p className="text-xs text-slate-300">No pudimos cargar la foto. Revisa tu conexión.</p>
-            <button
-              type="button"
-              onClick={reintentar}
-              className={`inline-flex h-11 items-center gap-1.5 rounded-full border border-white/15 px-4 text-xs font-semibold text-slate-100 transition-colors duration-200 hover:bg-white/10 ${FOCO}`}
-            >
-              <RotateCw size={13} aria-hidden /> Reintentar
-            </button>
-          </div>
-        )}
-
-        {/* Degradado arriba (badge y cerrar) y abajo (crédito de la foto) */}
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_bottom,rgba(2,6,23,0.6)_0%,transparent_38%,transparent_62%,rgba(15,22,38,0.85)_100%)]"
-        />
-
+      {/* 112 px en móvil (80 en pantallas muy bajas, para que "Cómo llegar" quede a la vista), 16/7 en el panel */}
+      <PoiHeroImage
+        poi={l}
+        onVerEnMapa={onVerEnMapa}
+        className="h-28 [@media(max-height:600px)_and_(max-width:767px)]:h-20 md:h-auto md:aspect-[16/7] md:min-h-[150px]"
+      >
         <span
           className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-slate-950/75 px-2.5 py-1 text-xs font-semibold backdrop-blur-md"
           style={{ color }}
@@ -242,19 +173,9 @@ function TarjetaAyuda({
         >
           <X size={18} />
         </button>
-        {mostrarImagen && imagenCargada && (
-          <a
-            href={foto.foto.enlace}
-            target="_blank"
-            rel="noreferrer"
-            className="absolute bottom-2 right-3 text-xs text-slate-200 underline-offset-2 hover:underline"
-          >
-            Foto de la calle{capturada ? ` · ${capturada}` : ''}
-          </a>
-        )}
-      </div>
+      </PoiHeroImage>
 
-      <div className="flex flex-col gap-3 p-4">
+      <div className="flex flex-col gap-3 p-3 md:p-4">
         <div>
           <h2 className="text-lg font-bold leading-snug text-white">{l.nombre}</h2>
           <p className="mt-1 text-[13px] leading-snug text-[#94A3B8]">
@@ -262,43 +183,33 @@ function TarjetaAyuda({
           </p>
         </div>
 
-        <div className="flex gap-2">
-          {onComoLlegar ? (
+        {/* Acción principal a todo el ancho; debajo, el GPS externo y el teléfono */}
+        <div className="flex flex-col gap-2">
+          {onComoLlegar && (
             <button
               type="button"
               onClick={() => onComoLlegar(l)}
-              aria-label={`Cómo ir a ${l.nombre} con el GPS de CuidaChile`}
-              className={`flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-[#2563EB] text-sm font-bold text-white transition-colors duration-200 hover:bg-[#1D4ED8] active:scale-[0.98] ${FOCO}`}
+              aria-label={`Cómo llegar a ${l.nombre} con el GPS de CuidaChile`}
+              className={`flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#2563EB] text-sm font-bold text-white transition-colors duration-200 hover:bg-[#1D4ED8] active:scale-[0.98] ${FOCO}`}
             >
-              <Navigation size={16} aria-hidden /> Cómo ir
+              <Navigation size={16} aria-hidden /> Cómo llegar
             </button>
-          ) : (
+          )}
+          <div className="flex gap-2">
             <a
               href={urlMapasExternos(l)}
               target="_blank"
               rel="noreferrer"
-              className={`flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-white/[0.12] text-sm font-semibold text-slate-100 transition-colors duration-200 hover:bg-white/10 ${FOCO}`}
+              className={`flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-white/[0.12] text-[13px] font-semibold text-slate-100 transition-colors duration-200 hover:bg-white/10 ${FOCO}`}
             >
-              <ExternalLink size={16} aria-hidden /> Abrir en Mapas
+              <ExternalLink size={16} aria-hidden /> Abrir en otro GPS
             </a>
-          )}
-          {l.telefono && (
-            <a href={`tel:${l.telefono.replace(/[^\d+]/g, '')}`} aria-label={`Llamar a ${l.nombre}`} className={BOTON_CUADRADO}>
-              <Phone size={17} aria-hidden />
-            </a>
-          )}
-          {onComoLlegar && (
-            <a
-              href={urlMapasExternos(l)}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={`Abrir ${l.nombre} en la app de mapas`}
-              title="Abrir en la app de mapas"
-              className={BOTON_CUADRADO}
-            >
-              <ExternalLink size={17} aria-hidden />
-            </a>
-          )}
+            {l.telefono && (
+              <a href={`tel:${l.telefono.replace(/[^\d+]/g, '')}`} aria-label={`Llamar a ${l.nombre}`} className={BOTON_CUADRADO}>
+                <Phone size={17} aria-hidden />
+              </a>
+            )}
+          </div>
         </div>
 
         <div className="space-y-0.5 text-xs leading-snug text-slate-400">

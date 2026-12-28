@@ -12,12 +12,12 @@ interface Props {
 export default function DashboardHeader({ alertaActiva }: Props) {
   return (
     <header
-      className={`sticky top-0 z-50 shrink-0 border-b pt-[env(safe-area-inset-top)] backdrop-blur-md transition-colors duration-300 ${
+      className={`relative z-20 shrink-0 border-b pt-[env(safe-area-inset-top)] backdrop-blur-md transition-colors duration-300 ${
         alertaActiva ? 'bg-sos border-sos text-white' : 'bg-white/90 border-line dark:bg-slate-900/80 dark:border-white/10'
       }`}
     >
-      {/* ~56 px de alto: menos del 10 % de la pantalla de un teléfono */}
-      <div className="w-full flex justify-between items-center gap-3 px-4 py-1.5 lg:px-5">
+      {/* ~53 px de alto: menos del 10 % de la pantalla de un teléfono */}
+      <div className="w-full flex justify-between items-center gap-3 px-4 py-1 lg:px-5">
         <div className="flex items-center gap-2.5 min-w-0">
           <Logo size={30} textoClaro={alertaActiva} />
           <span

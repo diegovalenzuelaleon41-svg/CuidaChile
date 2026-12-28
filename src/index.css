@@ -482,6 +482,14 @@ button:active > .icono-alerta {
   }
 }
 
+/* Móvil: los créditos quedan sobre el dock de SOS, a la izquierda del botón de recentrar */
+@media (max-width: 767px) {
+  .mapa-usuario .maplibregl-ctrl-bottom-right {
+    right: 54px;
+    bottom: calc(var(--dock-mapa, 0px) - 16px);
+  }
+}
+
 /* Créditos del mapa del usuario: oscuros, a juego con CARTO Dark Matter teñido */
 .mapa-usuario .maplibregl-ctrl-attrib {
   background: rgba(15, 23, 42, 0.8);
@@ -494,6 +502,12 @@ button:active > .icono-alerta {
 
 .mapa-usuario .maplibregl-ctrl-attrib-button {
   filter: invert(1);
+}
+
+/* Tarjeta del registro: barra de scroll ultrafina, solo el pulgar */
+.scroll-fino {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.3) transparent;
 }
 
 /* Inputs del login: el autocompletado de Chrome no debe pintarlos de blanco o amarillo sobre el fondo oscuro */
@@ -931,7 +945,7 @@ button:active > .icono-alerta {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(148, 163, 184, 0.14), transparent);
+  background: linear-gradient(90deg, transparent, rgba(148, 163, 184, 0.3), transparent);
   animation: skeleton-foto 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 @media (prefers-reduced-motion: reduce) {

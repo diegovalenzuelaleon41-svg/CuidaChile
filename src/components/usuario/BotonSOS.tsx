@@ -14,8 +14,8 @@ interface Props {
   /** Ya hay una alerta abierta: un toque simple vuelve a mostrar su estado. */
   abierta?: boolean
   size?: keyof typeof TAMANOS
-  /** 'circulo' (por defecto) o 'barra': botón rectangular ancho para la barra inferior del mapa. */
-  forma?: 'circulo' | 'barra'
+  /** 'circulo' (por defecto), 'barra' (botón ancho del panel) o 'fina' (una línea de 44 px, panel reducido). */
+  forma?: 'circulo' | 'barra' | 'fina'
 }
 
 function vibrar(patron: number | number[]) {
@@ -131,15 +131,18 @@ export default function BotonSOS({ onActivar, abierta = false, size = 'lg', form
     </span>
   )
 
-  if (forma === 'barra') {
-    const ayudaBarra = abierta ? 'Ver alerta' : soltoAntes ? 'Mantén presionado' : presionando ? 'Sigue…' : 'Mantén 1,5\u00a0s'
+  if (forma !== 'circulo') {
+    const fina = forma === 'fina'
+    const ayudaBarra = abierta ? 'Ver alerta' : soltoAntes && !fina ? 'Mantén presionado' : presionando ? 'Sigue…' : 'Mantén 1,5\u00a0s'
     return (
       <>
         <button
           type="button"
           {...manejadores}
           aria-label={etiqueta}
-          className={`relative h-full min-h-[76px] w-full overflow-hidden rounded-2xl border border-red-300/40 bg-red-600 text-white flex flex-col items-center justify-center gap-1 px-4 py-3 select-none touch-none [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] shadow-[0_0_30px_rgba(220,38,38,0.6)] transition-[transform,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/70 ${
+          className={`relative w-full overflow-hidden border border-red-300/40 bg-red-600 text-white flex items-center justify-center ${
+            fina ? 'h-11 flex-row gap-2 rounded-xl px-2' : 'h-full min-h-[60px] md:min-h-[76px] flex-col gap-1 rounded-2xl px-3 py-2 md:px-4 md:py-3'
+          } select-none touch-none [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] shadow-[0_0_30px_rgba(220,38,38,0.6)] transition-[transform,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/70 ${
             presionando ? 'scale-[0.97] shadow-[0_0_44px_rgba(220,38,38,0.9)]' : 'hover:shadow-[0_0_40px_rgba(220,38,38,0.75)]'
           }`}
         >
@@ -150,13 +153,13 @@ export default function BotonSOS({ onActivar, abierta = false, size = 'lg', form
             aria-hidden
           />
           <span className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/15 to-transparent" aria-hidden />
-          {/* "SOS" a 28 px, el doble que la ayuda (14 px), para leerlo de un vistazo */}
-          <span className="relative flex items-center gap-2 leading-none">
-            <Siren size={24} strokeWidth={2.25} className="shrink-0" aria-hidden />
-            <span className="text-[28px] font-extrabold tracking-wider">SOS</span>
+          {/* "SOS" al doble que la ayuda, para leerlo de un vistazo */}
+          <span className={`relative flex shrink-0 items-center leading-none ${fina ? 'gap-1' : 'gap-2'}`}>
+            <Siren size={fina ? 16 : 22} strokeWidth={2.25} className="shrink-0" aria-hidden />
+            <span className={`font-extrabold tracking-wider ${fina ? 'text-[17px]' : 'text-[24px] md:text-[28px]'}`}>SOS</span>
           </span>
           <span
-            className={`relative max-w-full truncate text-[14px] font-semibold leading-none ${soltoAntes ? 'text-amber-200' : 'text-white/95'}`}
+            className={`relative max-w-full truncate font-semibold leading-tight ${fina ? 'text-[12px]' : 'text-[12px] md:text-[14px]'} ${soltoAntes ? 'text-amber-200' : 'text-white/95'}`}
             aria-hidden
           >
             {ayudaBarra}

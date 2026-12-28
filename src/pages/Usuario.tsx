@@ -30,6 +30,8 @@ import { useCapasExplora, type PuntoAviso, type PuntoAyuda, type SeleccionMapa }
 import { cargarLugaresAyuda, ETIQUETA_AYUDA, type LugarAyuda } from '../lib/lugaresAyuda'
 import TarjetaMapa, { type ItemMapa } from '../components/usuario/TarjetaMapa'
 import { COLOR_AYUDA, ICONO_AYUDA, urlMapasExternos } from '../lib/entorno'
+import { useCamaraVisible } from '../hooks/useCamaraVisible'
+import { prefetchNearbyPoiPhotos } from '../lib/fotoLugar'
 import { useNavegacionAyuda } from '../hooks/useNavegacionAyuda'
 import ListaEntorno, { type FilaEntorno } from '../components/usuario/ListaEntorno'
 import CuentaRegresivaSOS from '../components/usuario/CuentaRegresivaSOS'
@@ -41,8 +43,10 @@ import { supabase } from '../lib/supabase'
 import { buscarDirecciones, direccionDesdeCoords, type ResultadoGeo } from '../lib/geocoding'
 import { obtenerRutaCalles } from '../lib/rutaOSRM'
 import { useSeguridad, type Contacto } from '../store/usoSeguridad'
+import CuidaChileMobileLayout from '../components/usuario/CuidaChileMobileLayout'
 import DashboardHeader from '../components/usuario/DashboardHeader'
 import MapaSeguro, { type GpsEstado, type MapEstado } from '../components/usuario/MapaSeguro'
+import { preconnect } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import BottomNav, { type TabId } from '../components/usuario/BottomNav'
 import StatsRuta from '../components/usuario/StatsRuta'
@@ -206,6 +210,9 @@ function fmtDur(ms: number) {
 export default function Usuario() {
   // La ruta está envuelta en <Protected>: aquí siempre hay sesión.
   const { user, signOut } = useAuth()
+  // Conexiones listas para las fotos (van al <head>, solo en esta pantalla).
+  preconnect('https://graph.mapillary.com', { crossOrigin: 'anonymous' })
+  preconnect('https://wsrv.nl')
   const { esOscuro, toggleTheme } = useTheme()
   // Generación del estilo: cambia en cada 'load' y fuerza el redibujado de
   // las capas propias (ruta, previa, zonas). El mapa es siempre oscuro.
@@ -273,6 +280,7 @@ export default function Usuario() {
   const [seleccionandoDestino, setSeleccionandoDestino] = useState(false)
   const [centroMapa, setCentroMapa] = useState<{ lat: number; lng: number } | null>(null)
   const [centroMovido, setCentroMovido] = useState(false)
+  const [seleccionMapa, setSeleccionMapa] = useState<SeleccionMapa>(null)
 
   const mapRef = useRef<HTMLDivElement | null>(null)
   const mapObj = useRef<maplibregl.Map | null>(null)
@@ -631,6 +639,7 @@ export default function Usuario() {
         // La selección se hace solo con el pin central (moveend) + "Confirmar Destino".
         // Se registra moveend siempre; el handler filtra por modo con seleccionandoRef.
         map.on('moveend', () => {
+          if (ajustando.current) return
           try {
             const c = map.getCenter()
             if (seleccionandoRef.current) {
@@ -792,19 +801,35 @@ export default function Usuario() {
     setMapIntento((n) => n + 1)
   }
 
+  // Desde 768 px los controles van en un panel lateral y la tarjeta del lugar vive dentro de él;
+  // en móvil, la tarjeta es una hoja inferior sobre la barra de SOS.
+  const panelLateral = useMediaQuery('(min-width: 768px)')
+  const superiorRef = useRef<HTMLDivElement | null>(null)
+  const dockRef = useRef<HTMLDivElement | null>(null)
+  const { volarA, encuadrar, ajustando } = useCamaraVisible({
+    mapaRef: mapObj,
+    superiorRef,
+    dockRef,
+    listo: mapEstado === 'listo',
+    visible: tab === 'inicio',
+    panelLateral,
+    pinCentral: seleccionandoDestino || selReporte,
+  })
+
   useEffect(() => {
     markerRef.current?.setLngLat(pos)
-    if (mapObj.current && !rutaActiva && gpsEstado === 'ok') {
-      try {
-        if (!fijadoInicial.current) {
-          // Primer fix real: volar desde Santiago (default) a donde estás parado.
-          fijadoInicial.current = true
-          mapObj.current.flyTo({ center: pos, zoom: 16, duration: 1200 })
-        } else {
-          mapObj.current.easeTo({ center: pos, duration: 500 })
-        }
-      } catch { /* noop */ }
+    // Mientras miras un lugar o eliges un punto, un fix nuevo del GPS no mueve el mapa.
+    const mirandoOtraCosa = !!seleccionMapa || !!preview || seleccionandoDestino || selReporte
+    if (mapObj.current && !rutaActiva && gpsEstado === 'ok' && !mirandoOtraCosa) {
+      if (!fijadoInicial.current) {
+        // Primer fix real: volar desde Santiago (default) a donde estás parado.
+        fijadoInicial.current = true
+        volarA(pos, { zoom: 16, ms: 1200 })
+      } else {
+        volarA(pos, { ms: 500, suave: true })
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pos, rutaActiva, gpsEstado])
 
   // Timer ruta
@@ -990,7 +1015,6 @@ export default function Usuario() {
   const [lugaresAyuda, setLugaresAyuda] = useState<LugarAyuda[]>([])
   const [verAyuda, setVerAyuda] = useState(true)
   const [verAvisos, setVerAvisos] = useState(true)
-  const [seleccionMapa, setSeleccionMapa] = useState<SeleccionMapa>(null)
   // Navegación directa (sin central) hasta un lugar de ayuda: ver useNavegacionAyuda.
   const [navAyuda, setNavAyuda] = useState<LugarAyuda | null>(null)
   const [showListaEntorno, setShowListaEntorno] = useState(false)
@@ -1005,6 +1029,22 @@ export default function Usuario() {
       cancelado = true
     }
   }, [user])
+
+  // Fotos de los lugares más cercanos, por adelantado: la búsqueda en Mapillary tarda segundos.
+  // Solo con GPS real y el mapa ya cargado (para no competir con él), y de nuevo si te mueves ~200 m.
+  const adelantarFotos = verAyuda && gpsEstado === 'ok' && mapEstado === 'listo' && lugaresAyuda.length > 0
+  const sector = `${Math.round(pos[0] * 500)},${Math.round(pos[1] * 500)}`
+  useEffect(() => {
+    if (!adelantarFotos) return
+    const yo = { lng: pos[0], lat: pos[1] }
+    const cercanos = lugaresAyuda
+      .map((l) => ({ l, d: distanciaM(yo, l) }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 6)
+      .map((x) => x.l)
+    void prefetchNearbyPoiPhotos(cercanos)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [adelantarFotos, sector, lugaresAyuda])
 
   // Los reportes propios se ven siempre; los de la comunidad, con "Avisos" activo.
   const avisosEnMapa = useMemo(() => reportesVisibles.filter((r) => r.propio || verAvisos), [reportesVisibles, verAvisos])
@@ -1034,38 +1074,15 @@ export default function Usuario() {
     return x ? { lng: x.lng, lat: x.lat } : null
   }
 
-  /**
-   * Margen del mapa que tapa la interfaz, para que lo enfocado quede en la parte visible:
-   * md+ el panel izquierdo (320/372 px + márgenes) y el dock de SOS; móvil, la hoja inferior
-   * (tarjeta + SOS, ~60 % del alto del mapa) y el buscador.
-   */
-  function paddingVisible(): { top: number; bottom: number; left: number; right: number } {
-    const alto = mapObj.current?.getContainer().clientHeight ?? window.innerHeight
-    // Móvil: la hoja inferior (tarjeta ~370 px + SOS) deja libre solo la franja bajo el buscador;
-    // lo enfocado queda ahí, unos 130 px bajo el borde superior del mapa.
-    if (!panelLateral) return { top: 72, bottom: Math.max(Math.round(alto * 0.6), alto - 200), left: 24, right: 24 }
-    const panel = window.innerWidth >= 1024 ? 372 + 40 : 320 + 32
-    return { top: 40, bottom: 170, left: panel + 24, right: 88 }
-  }
-
-  // Al elegir algo (en el mapa o en la lista) el mapa vuela hasta ahí sin que lo tape la tarjeta.
-  // Tocar otra vez el mismo pin lo vuelve a centrar.
-  function elegirEnMapa(sel: SeleccionMapa) {
-    setSeleccionMapa(sel)
-    const c = coordsDe(sel)
-    const map = mapObj.current
-    if (!c || !map) return
-    try {
-      const reducir = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      map.flyTo({
-        center: [c.lng, c.lat],
-        zoom: Math.max(map.getZoom(), 15.5),
-        padding: paddingVisible(),
-        duration: reducir ? 0 : 800,
-        essential: false,
-      })
-    } catch { /* noop */ }
-  }
+  // Al elegir algo (en el mapa o en la lista) el mapa vuela hasta ahí. Se hace en un efecto, con la
+  // tarjeta ya en pantalla, para medir lo que tapa de verdad. Cada toque crea un objeto nuevo: tocar
+  // otra vez el mismo pin lo vuelve a centrar.
+  const elegirEnMapa = setSeleccionMapa
+  useEffect(() => {
+    const c = coordsDe(seleccionMapa)
+    if (c) volarA([c.lng, c.lat], { zoomMinimo: 15.5 })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seleccionMapa])
 
   useCapasExplora({
     mapaRef: mapObj,
@@ -1106,17 +1123,7 @@ export default function Usuario() {
     }
     if (!navLista || !nav || navEncuadrada.current === navAyuda.id) return
     navEncuadrada.current = navAyuda.id
-    const map = mapObj.current
-    if (!map) return
-    let [o, s2, e, n] = [180, 90, -180, -90]
-    for (const [lng, lat] of nav.linea) {
-      o = Math.min(o, lng); e = Math.max(e, lng); s2 = Math.min(s2, lat); n = Math.max(n, lat)
-    }
-    try {
-      const reducir = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      const p = paddingVisible()
-      map.fitBounds([[o, s2], [e, n]], { padding: { ...p, bottom: panelLateral ? p.bottom : 300 }, maxZoom: 17, duration: reducir ? 0 : 900 })
-    } catch { /* noop */ }
+    encuadrar(nav.linea)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navAyuda, navLista])
 
@@ -1139,32 +1146,30 @@ export default function Usuario() {
         }
         if (!lineaNav) return
         map.addSource('ruta-nav', { type: 'geojson', data: datos })
+        // Bajo los pines, para no tapar el destino.
+        const bajo = map.getLayer('cc-ayuda-cluster') ? 'cc-ayuda-cluster' : undefined
         map.addLayer({
           id: 'ruta-nav-borde',
           type: 'line',
           source: 'ruta-nav',
           layout: { 'line-cap': 'round', 'line-join': 'round' },
           paint: { 'line-color': '#0B1A2B', 'line-width': 10, 'line-opacity': 0.85 },
-        })
+        }, bajo)
         map.addLayer({
           id: 'ruta-nav',
           type: 'line',
           source: 'ruta-nav',
           layout: { 'line-cap': 'round', 'line-join': 'round' },
           paint: { 'line-color': '#22D3EE', 'line-width': 5, 'line-blur': 0.5 },
-        })
+        }, bajo)
       } catch { /* noop */ }
     }
-    try {
-      if (map.isStyleLoaded()) dibujar()
-      else map.once('load', dibujar)
-    } catch { /* noop */ }
+    // estiloKey sube en cada 'load' y vuelve a correr este efecto. No usar isStyleLoaded(): da false
+    // mientras algo se anima (el halo) y 'load' ya no se repite, así que la línea no se dibujaba.
+    if (estiloKey > 0) dibujar()
   }, [lineaNav, estiloKey])
 
   // Lo seleccionado, si sigue existiendo (un aviso puede vencer mientras se mira).
-  // Desde 768 px los controles van en un panel lateral y la tarjeta del lugar vive dentro de él;
-  // en móvil, la tarjeta es una hoja inferior sobre la barra de SOS.
-  const panelLateral = useMediaQuery('(min-width: 768px)')
   const itemMapa: ItemMapa | null = (() => {
     if (!seleccionMapa) return null
     if (seleccionMapa.tipo === 'aviso') {
@@ -1256,9 +1261,7 @@ export default function Usuario() {
       // Re-render inmediato + vuelo a la zona: el pin aparece sin recargar
       // y el usuario lo ve aunque estuviera fuera de pantalla.
       cargarReportes()
-      try {
-        mapObj.current?.flyTo({ center: [rl.lng, rl.lat], zoom: 15, duration: 900 })
-      } catch { /* noop */ }
+      volarA([rl.lng, rl.lat], { zoom: 15, ms: 900 })
     } catch (e) {
       setAviso(
         `No se pudo enviar el reporte${e instanceof Error && e.message ? `: ${e.message.slice(0, 120)}` : '. Intenta de nuevo.'}`,
@@ -1303,10 +1306,9 @@ export default function Usuario() {
         }
       } catch { /* noop */ }
     }
-    try {
-      if (map.isStyleLoaded()) dibujar()
-      else map.once('load', dibujar)
-    } catch { /* noop */ }
+    // estiloKey sube en cada 'load' y vuelve a correr este efecto. No usar isStyleLoaded(): da false
+    // mientras algo se anima (el halo) y 'load' ya no se repite, así que la línea no se dibujaba.
+    if (estiloKey > 0) dibujar()
   }, [lineaRuta, estiloKey])
 
   async function activarSOS() {
@@ -1668,10 +1670,9 @@ export default function Usuario() {
         }
       } catch { /* noop */ }
     }
-    try {
-      if (map.isStyleLoaded()) dibujar()
-      else map.once('load', dibujar)
-    } catch { /* noop */ }
+    // estiloKey sube en cada 'load' y vuelve a correr este efecto. No usar isStyleLoaded(): da false
+    // mientras algo se anima (el halo) y 'load' ya no se repite, así que la línea no se dibujaba.
+    if (estiloKey > 0) dibujar()
   }, [previewLinea, estiloKey])
 
   async function activarRuta(
@@ -2139,10 +2140,7 @@ export default function Usuario() {
       destMarkerRef.current = new maplibregl.Marker({ element: el })
         .setLngLat([rutaActiva.destinoLng, rutaActiva.destinoLat])
         .addTo(map)
-      const b = new maplibregl.LngLatBounds()
-      b.extend([pos[0], pos[1]])
-      b.extend([rutaActiva.destinoLng, rutaActiva.destinoLat])
-      map.fitBounds(b, { padding: 60, duration: 600 })
+      encuadrar([pos, [rutaActiva.destinoLng, rutaActiva.destinoLat]], { ms: 600 })
     } catch { /* noop */ }
     return () => {
       destMarkerRef.current?.remove()
@@ -2158,9 +2156,7 @@ export default function Usuario() {
       setAviso('Mapa aún cargando — prueba Buscar destino manual.')
       return
     }
-    try {
-      mapObj.current.easeTo({ center: pos, zoom: 15, duration: 600 })
-    } catch { /* noop */ }
+    volarA(pos, { zoom: 15, ms: 600, suave: true })
   }
 
   function zoomIn() {
@@ -2189,6 +2185,30 @@ export default function Usuario() {
         })
       : null
 
+  const distanciaNav = !nav
+    ? ''
+    : nav.estado === 'calculando'
+      ? 'Calculando ruta…'
+      : `${nav.restanteM < 1000 ? `${Math.round(nav.restanteM / 10) * 10} m` : `${(nav.restanteM / 1000).toFixed(1).replace('.', ',')} km`} · ~${nav.minutosPie} min a pie${nav.lineaRecta ? ' · en línea recta' : ''}`
+
+  // Móvil: con una tarjeta abierta o navegando, el panel SOS se reduce a una barra delgada para
+  // dejar ver el mapa. El botón SOS sigue siempre a mano.
+  const hojaMovil = !panelLateral && !!itemMapa
+  const sosCompacto = hojaMovil || (!panelLateral && !!navAyuda)
+  const estadoCompacto = sos.abierta
+    ? 'SOS activo'
+    : acomp?.estado === 'PENDIENTE'
+      ? 'Buscando operador…'
+      : rutaActiva
+        ? noLeidos > 0
+          ? `${noLeidos} ${noLeidos === 1 ? 'mensaje' : 'mensajes'} del operador`
+          : 'Viaje monitoreado'
+        : navAyuda && hojaMovil
+          ? nav?.estado === 'llegaste'
+            ? 'Llegaste a tu destino'
+            : distanciaNav
+          : 'SOS listo'
+
   const tarjetaLugar = itemMapa && (
     <TarjetaMapa
       key={`${itemMapa.tipo}:${itemMapa.id}`}
@@ -2196,28 +2216,16 @@ export default function Usuario() {
       distanciaM={distanciaItem}
       onCerrar={() => setSeleccionMapa(null)}
       onComoLlegar={!rutaActiva && !acomp ? iniciarNavAyuda : null}
+      onVerEnMapa={() => coordsItem && volarA([coordsItem.lng, coordsItem.lat], { zoom: 17 })}
       onEliminar={(id) => void eliminarReporte(id)}
     />
   )
 
   return (
-    <div
-      className={`flex flex-col ${alertaActiva ? 'bg-[#FEF2F2]' : 'bg-canvas dark:bg-slate-950'}`}
-      style={{ height: '100dvh' }}
-    >
-      {/* Único header sticky */}
-      <DashboardHeader alertaActiva={alertaActiva} />
-
-      {/* Mapa protagonista: fondo de la pantalla.
-          min-h-0 es obligatorio: sin él, el hijo flex con solo hijos
-          absolutos puede colapsar y el canvas de MapLibre queda con
-          altura 0 (franja delgada + resto blanco).
-          Los estilos inline duplican lo crítico por si Tailwind no
-          generara alguna clase: el layout no puede depender solo de CSS. */}
-      <main
-        className="relative flex-1 min-h-0 w-full overflow-hidden"
-        style={{ flex: '1 1 0%', minHeight: 0, minWidth: 0, position: 'relative', overflow: 'hidden', width: '100%' }}
-      >
+    <CuidaChileMobileLayout
+      alertaActiva={alertaActiva}
+      header={<DashboardHeader alertaActiva={alertaActiva} />}
+      mapa={
         <MapaSeguro
           mapRef={mapRef}
           mapEstado={mapEstado}
@@ -2226,19 +2234,15 @@ export default function Usuario() {
           onReintentar={reintentarMapa}
           onBuscarManual={abrirRuta}
         />
-
-        {/* ── Tab Inicio: elementos flotantes sobre el mapa ──
-            Dos columnas flex (arriba y abajo) en vez de coordenadas fijas: cada
-            elemento se apila según su alto real y nada queda tapado. */}
-        {tab === 'inicio' && (
-          <div className="absolute inset-0 z-40 pointer-events-none flex flex-col md:block">
-            {/* ── Zona superior (móvil) / panel lateral (md+): búsqueda, accesos, avisos GPS, destino y,
-                en md+, la tarjeta del lugar. En flujo normal: nada se posiciona encima de otra cosa. ── */}
-            <div className="relative shrink-0 p-3 flex flex-col items-stretch sm:items-start gap-2 md:absolute md:left-4 md:top-4 md:w-80 md:max-h-[calc(100%-2rem)] md:items-stretch md:gap-3 md:overflow-y-auto md:overscroll-contain md:rounded-[20px] md:border md:border-white/[0.08] md:bg-[rgba(11,17,29,0.88)] md:shadow-[0_16px_40px_rgba(0,0,0,0.4)] md:backdrop-blur-xl md:pointer-events-auto md:scrollbar-hide lg:left-5 lg:top-5 lg:w-[372px] lg:max-h-[calc(100%-2.5rem)]">
-              <div className="pointer-events-auto sm:w-[400px] md:w-full flex shrink-0 items-center gap-1 rounded-full border border-blue-400/20 bg-slate-900/80 p-1 shadow-[0_8px_28px_rgba(0,0,0,0.45)] backdrop-blur-md md:bg-white/[0.04] md:shadow-none">
+      }
+      mostrarControles={tab === 'inicio'}
+      refSuperior={superiorRef}
+      superior={
+        <>
+              <div className="pointer-events-auto sm:w-[400px] md:w-full flex h-12 shrink-0 items-center gap-1 rounded-full border border-blue-400/20 bg-slate-900/80 px-0.5 shadow-[0_8px_28px_rgba(0,0,0,0.45)] backdrop-blur-md md:bg-white/[0.04] md:shadow-none">
                 <button
                   onClick={abrirRuta}
-                  className="flex-1 min-w-0 h-11 flex items-center gap-2.5 rounded-full pl-3.5 pr-2 text-left hover:bg-white/5 transition-colors"
+                  className="flex-1 min-w-0 h-full flex items-center gap-2.5 rounded-full pl-3.5 pr-2 text-left hover:bg-white/5 transition-colors"
                   aria-label="Buscar destino"
                 >
                   <Search size={18} className="text-slate-300 shrink-0" />
@@ -2260,7 +2264,7 @@ export default function Usuario() {
               {/* Accesos rápidos: Casa y Trabajo guardados muestran la ruta al tiro; sin guardar, piden la dirección.
                   Una sola fila deslizable; -mx-3/px-3 deja que se deslicen hasta el borde de la pantalla. */}
               {!rutaActiva && !preview && !seleccionandoDestino && !selReporte && (panelLateral || !itemMapa) && (
-                <div className="pointer-events-auto -mx-3 flex shrink-0 gap-2 overflow-x-auto pl-3 pr-8 scrollbar-hide [mask-image:linear-gradient(to_right,transparent,#000_12px,#000_calc(100%-32px),transparent)] sm:mx-0 sm:w-[400px] sm:pl-0 sm:[mask-image:linear-gradient(to_right,#000,#000_calc(100%-32px),transparent)] md:w-full md:flex-wrap md:overflow-visible md:pr-0 md:[mask-image:none]">
+                <div className="pointer-events-auto -mx-3 -my-1 flex shrink-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain py-1 pl-3 pr-8 scrollbar-hide [mask-image:linear-gradient(to_right,transparent,#000_12px,#000_calc(100%-32px),transparent)] sm:mx-0 sm:w-[400px] sm:pl-0 sm:[mask-image:linear-gradient(to_right,#000,#000_calc(100%-32px),transparent)] md:w-full md:flex-wrap md:overflow-visible md:pr-0 md:[mask-image:none]">
                   {([
                     { t: 'Casa', tipo: 'casa', Icono: Home },
                     { t: 'Trabajo', tipo: 'trabajo', Icono: Briefcase },
@@ -2276,7 +2280,7 @@ export default function Usuario() {
                         else setLugarEditando(tipo)
                       }}
                       aria-label={tipo && !lugar ? `Guardar ${t}` : lugar ? `Ruta a ${t}` : 'Otro destino'}
-                      className="h-9 shrink-0 flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-900/80 px-3.5 text-[13px] font-medium text-slate-100 backdrop-blur-md hover:border-blue-400/40 hover:bg-slate-800/80 transition-colors"
+                      className="relative h-9 min-w-max shrink-0 flex items-center gap-1.5 rounded-full border before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] border-white/10 bg-slate-900/80 px-3.5 text-[13px] font-medium text-slate-100 backdrop-blur-md hover:border-blue-400/40 hover:bg-slate-800/80 transition-colors"
                     >
                       <Icono size={15} className="text-blue-400" aria-hidden />
                       {t}
@@ -2289,7 +2293,7 @@ export default function Usuario() {
                   <button
                     onClick={() => setVerAyuda((v) => !v)}
                     aria-pressed={verAyuda}
-                    className={`h-9 shrink-0 flex items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-medium backdrop-blur-md transition-colors ${
+                    className={`relative h-9 min-w-max shrink-0 flex items-center gap-1.5 rounded-full border before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] px-3.5 text-[13px] font-medium backdrop-blur-md transition-colors ${
                       verAyuda ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-100' : 'border-white/10 bg-slate-900/80 text-slate-400'
                     }`}
                   >
@@ -2299,7 +2303,7 @@ export default function Usuario() {
                   <button
                     onClick={() => setVerAvisos((v) => !v)}
                     aria-pressed={verAvisos}
-                    className={`h-9 shrink-0 flex items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-medium backdrop-blur-md transition-colors ${
+                    className={`relative h-9 min-w-max shrink-0 flex items-center gap-1.5 rounded-full border before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] px-3.5 text-[13px] font-medium backdrop-blur-md transition-colors ${
                       verAvisos ? 'border-amber-400/50 bg-amber-500/15 text-amber-100' : 'border-white/10 bg-slate-900/80 text-slate-400'
                     }`}
                   >
@@ -2308,7 +2312,7 @@ export default function Usuario() {
                   </button>
                   <button
                     onClick={() => setShowListaEntorno(true)}
-                    className="h-9 shrink-0 flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-900/80 px-3.5 text-[13px] font-medium text-slate-100 backdrop-blur-md hover:border-blue-400/40 transition-colors"
+                    className="relative h-9 min-w-max shrink-0 flex items-center gap-1.5 rounded-full border before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] border-white/10 bg-slate-900/80 px-3.5 text-[13px] font-medium text-slate-100 backdrop-blur-md hover:border-blue-400/40 transition-colors"
                   >
                     <List size={15} className="text-blue-400" aria-hidden />
                     Ver como lista
@@ -2406,10 +2410,10 @@ export default function Usuario() {
               )}
 
               {panelLateral && tarjetaLugar}
-            </div>
-
-            {/* Pin central fijo (modo selección de destino o de reporte) */}
-            {!rutaActiva && (seleccionandoDestino || selReporte) && (
+        </>
+      }
+      pinCentral={
+        !rutaActiva && (seleccionandoDestino || selReporte) && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden>
                 {/* halo */}
                 <span className="absolute w-16 h-16 rounded-full bg-[#2563EB]/15 animate-ping" />
@@ -2422,14 +2426,13 @@ export default function Usuario() {
                   <span className="mt-1 w-8 h-2 rounded-full bg-black/20 blur-[2px]" />
                 </span>
               </div>
-            )}
-
-            {/* ── Zona inferior (pulgar): controles del mapa + una sola barra de acción.
-                El mapa termina donde empieza la navbar, así que basta un margen de 16 px. ── */}
-            <div className="relative flex-1 min-h-0 px-4 pb-4 flex flex-col justify-end items-stretch gap-3 md:absolute md:inset-auto md:bottom-4 md:right-4 md:left-[22rem] md:p-0 lg:bottom-5 lg:right-5 lg:left-[calc(372px+2.5rem)]">
+            )
+      }
+      controles={
+        <>
               {/* Fila de controles sobre la tarjeta: Reportar a la izquierda, mapa a la derecha.
                   Ya no comparten columna, así que no se enciman. */}
-              <div className={`${itemMapa && !panelLateral ? 'hidden' : 'flex'} shrink-0 items-end justify-between gap-3`}>
+              <div className={`${hojaMovil ? 'hidden' : 'flex'} shrink-0 items-end justify-between gap-3`}>
                 {!rutaActiva && !preview && !seleccionandoDestino && !selReporte ? (
                   <div className="pointer-events-auto">
                     <BotonReportar onClick={() => setShowReporte(true)} cantidad={reportes.length} />
@@ -2437,18 +2440,18 @@ export default function Usuario() {
                 ) : (
                   <span aria-hidden />
                 )}
-                {/* Recentrar aparte y zoom agrupado en una píldora */}
+                {/* Recentrar siempre; el zoom +/− solo desde 768 px (en el teléfono se usa el gesto de pellizco) */}
                 <div className="pointer-events-auto flex flex-col items-center gap-2">
                 <button
                   onClick={centrarme}
                   disabled={!mapaListo}
                   aria-label="Centrar en mi ubicación"
                   title={mapaListo ? 'Centrar en mi ubicación' : 'Mapa cargando…'}
-                  className="w-12 h-12 rounded-full flex items-center justify-center border border-white/10 bg-slate-800/80 text-white backdrop-blur-md shadow-[0_6px_24px_rgba(0,0,0,0.4)] hover:bg-slate-700/80 active:bg-slate-600/80 transition-colors disabled:opacity-40"
+                  className="w-11 h-11 md:w-12 md:h-12 rounded-full flex items-center justify-center border border-white/10 bg-slate-800/80 text-white backdrop-blur-md shadow-[0_6px_24px_rgba(0,0,0,0.4)] hover:bg-slate-700/80 active:bg-slate-600/80 transition-colors disabled:opacity-40"
                 >
                   <Crosshair size={20} />
                 </button>
-                <div className="flex flex-col overflow-hidden rounded-full border border-white/10 bg-slate-800/80 backdrop-blur-md shadow-[0_6px_24px_rgba(0,0,0,0.4)]">
+                <div className="hidden md:flex flex-col overflow-hidden rounded-full border border-white/10 bg-slate-800/80 backdrop-blur-md shadow-[0_6px_24px_rgba(0,0,0,0.4)]">
                   <button
                     onClick={zoomIn}
                     disabled={!mapaListo}
@@ -2471,7 +2474,11 @@ export default function Usuario() {
                 </div>
                 </div>
               </div>
-
+        </>
+      }
+      refDock={dockRef}
+      dock={
+        <>
               {/* Modo "ubicar reporte": confirmar vuelve al modal con las coords */}
               {!rutaActiva && selReporte ? (
                 <div className="pointer-events-auto w-full max-w-[420px] mx-auto shrink-0 rounded-[20px] bg-slate-900/90 backdrop-blur-xl border border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.45)] p-3">
@@ -2558,7 +2565,7 @@ export default function Usuario() {
                   )}
 
                   {/* Solicitud enviada: detalles y acciones, encima de la barra */}
-                  {acomp?.estado === 'PENDIENTE' && (
+                  {acomp?.estado === 'PENDIENTE' && !hojaMovil && (
                     <div className="pointer-events-auto shrink-0">
                       <BuscandoOperador
                         destino={acomp.destino}
@@ -2571,14 +2578,14 @@ export default function Usuario() {
 
                   {/* Móvil: hoja inferior encima de la barra de SOS. Se encoge y hace scroll si no cabe,
                       así nunca empuja la barra fuera de la pantalla ni sube sobre el buscador. */}
-                  {!panelLateral && tarjetaLugar && (
-                    <div className="pointer-events-auto mx-auto w-full max-w-[420px] min-h-0 overflow-y-auto overscroll-contain rounded-[20px] scrollbar-hide">
+                  {hojaMovil && (
+                    <div className="pointer-events-auto mx-auto w-full max-h-[48dvh] max-w-[420px] min-h-0 overflow-y-auto overscroll-contain rounded-2xl scrollbar-hide">
                       {tarjetaLugar}
                     </div>
                   )}
 
                   {/* Navegación directa a un lugar de ayuda: destino, lo que falta y cómo salir */}
-                  {navAyuda && nav && !rutaActiva && (
+                  {navAyuda && nav && !rutaActiva && !hojaMovil && (
                     <div
                       className="pointer-events-auto mx-auto w-full max-w-[420px] shrink-0 rounded-[20px] border border-cyan-400/25 bg-[#0F1626]/95 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-xl"
                       role="status"
@@ -2601,7 +2608,7 @@ export default function Usuario() {
                       ) : (
                         <div className="flex items-center gap-3">
                           <span
-                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl"
+                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl max-[379px]:hidden"
                             style={{ backgroundColor: `${COLOR_AYUDA[navAyuda.tipo]}26`, color: COLOR_AYUDA[navAyuda.tipo] }}
                             aria-hidden
                           >
@@ -2610,9 +2617,7 @@ export default function Usuario() {
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-[15px] font-bold leading-snug text-white">{navAyuda.nombre}</p>
                             <p className="text-[13px] leading-snug text-[#94A3B8] tabular-nums">
-                              {nav.estado === 'calculando'
-                                ? 'Calculando ruta…'
-                                : `${nav.restanteM < 1000 ? `${Math.round(nav.restanteM / 10) * 10} m` : `${(nav.restanteM / 1000).toFixed(1).replace('.', ',')} km`} · ~${nav.minutosPie} min a pie${nav.lineaRecta ? ' · en línea recta' : ''}`}
+                              {distanciaNav}
                             </p>
                           </div>
                           <a
@@ -2639,12 +2644,20 @@ export default function Usuario() {
                   )}
 
                   {/* Tarjeta única: estado en una línea + Ruta (izquierda) y SOS (derecha, pulgar), mismo tamaño */}
-                  <div className="pointer-events-auto w-full max-w-[420px] mx-auto shrink-0 rounded-[20px] bg-slate-900/90 backdrop-blur-xl border border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.5)]">
-                    {!rutaActiva ? (
+                  <div className="pointer-events-auto w-full max-w-[420px] mx-auto shrink-0 rounded-2xl md:rounded-[20px] bg-slate-900/90 backdrop-blur-xl border border-white/10 shadow-[0_20px_50px_rgba(0,0,0,0.5)]">
+                    {sosCompacto ? (
+                      <div className="flex items-center gap-2 p-2 pl-3">
+                        <ShieldCheck size={16} className={`shrink-0 ${sos.abierta ? 'text-red-400' : 'text-emerald-400'}`} aria-hidden />
+                        <p className="min-w-0 flex-1 truncate text-[13px] font-semibold text-white tabular-nums">{estadoCompacto}</p>
+                        <div className="w-[168px] shrink-0">
+                          <BotonSOS forma="fina" abierta={sos.abierta} onActivar={() => void activarSOS()} />
+                        </div>
+                      </div>
+                    ) : !rutaActiva ? (
                       <div className="p-3">
                         {/* Estado en reposo: solo cuando no hay alerta ni solicitud en curso */}
                         {!alertaActiva && !sos.abierta && !acomp && (
-                          <p className="mb-3 flex items-center gap-2 px-1 text-[13px] leading-tight">
+                          <p className="mb-2 md:mb-3 flex items-center gap-2 px-1 text-[13px] leading-tight">
                             <ShieldCheck size={16} className="shrink-0 text-emerald-400" aria-hidden />
                             <span className="font-semibold text-white">SOS listo</span>
                             <span className="min-w-0 truncate text-slate-400">
@@ -2652,7 +2665,7 @@ export default function Usuario() {
                             </span>
                           </p>
                         )}
-                        <div className="grid grid-cols-2 gap-3">
+                        <div className="grid grid-cols-2 gap-2 md:gap-3">
                         <BotonIniciarRuta
                           onClick={abrirRuta}
                           buscando={solicitandoRuta || acomp?.estado === 'PENDIENTE'}
@@ -2731,10 +2744,10 @@ export default function Usuario() {
                   </div>
                 </>
               )}
-            </div>
-          </div>
-        )}
-
+        </>
+      }
+      hoja={
+        <>
         {/* ── Tabs Red / Actividad / Perfil: sheets sobre el mapa ── */}
         {tab !== 'inicio' && (
           <div className="absolute inset-0 z-10 bg-canvas dark:bg-slate-950 overflow-y-auto">
@@ -3023,11 +3036,10 @@ export default function Usuario() {
             onEscribiendo={chat.avisarEscribiendo}
           />
         )}
-      </main>
-
-      {/* Navbar inferior fija */}
-      <BottomNav tab={tab} onTab={setTab} />
-
+        </>
+      }
+      nav={<BottomNav tab={tab} onTab={setTab} />}
+    >
       {showRuta && (
         <ModalRuta
           dirActual={dirActual}
@@ -3301,10 +3313,10 @@ export default function Usuario() {
       )}
 
       {aviso && (
-        <div className="fixed bottom-32 left-1/2 -translate-x-1/2 z-50 bg-heading text-white rounded-full px-5 py-2.5 text-[13px] shadow-lg flex items-center gap-2 whitespace-nowrap max-w-[calc(100vw-2rem)] overflow-hidden">
+        <div className="fixed bottom-[calc(12rem+env(safe-area-inset-bottom))] md:bottom-32 left-1/2 -translate-x-1/2 z-50 bg-heading text-white rounded-full px-5 py-2.5 text-[13px] shadow-lg flex items-center gap-2 whitespace-nowrap max-w-[calc(100vw-2rem)] overflow-hidden">
           <CheckCircle2 size={16} className="shrink-0" /> <span className="truncate">{aviso}</span>
         </div>
       )}
-    </div>
+    </CuidaChileMobileLayout>
   )
 }

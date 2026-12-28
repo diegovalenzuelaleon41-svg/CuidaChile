@@ -1,36 +1,96 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
-import { User, Mail, Lock, Eye, EyeOff, Phone, MapPin, AlertCircle, Loader2, CheckCircle2 } from 'lucide-react'
+import {
+  AlertCircle, ArrowLeft, ArrowRight, Check, ChevronDown, Eye, EyeOff, Loader2, Lock, Mail, MailCheck, MapPin, ShieldCheck, User,
+  type LucideIcon,
+} from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { supabase } from '../lib/supabase'
 import { COMUNAS_SANTIAGO } from '../lib/comunas'
 import { TERMINOS_PENDIENTES_KEY, TERMINOS_VERSION } from '../lib/terminos'
 import Logo from '../components/Logo'
+import AuthBackground from '../components/auth/AuthBackground'
+import FuerzaContrasena from '../components/auth/FuerzaContrasena'
+import IconoGoogle from '../components/auth/IconoGoogle'
+import { BOTON_PRINCIPAL } from '../components/auth/estilos'
+
+type Campo = 'nombre' | 'telefono' | 'comuna' | 'email' | 'password' | 'confirmPassword' | 'terminos'
+type Errores = Partial<Record<Campo, string>>
+
+/** Orden en pantalla: al enviar, el foco va al primero con error. */
+const ORDEN: Campo[] = ['nombre', 'telefono', 'comuna', 'email', 'password', 'confirmPassword', 'terminos']
+const ERROR_TERMINOS = 'Debes aceptar los términos y la política de privacidad para crear tu cuenta.'
+
+// 16 px en el teléfono: con menos, iOS hace zoom al enfocar.
+const CAMPO =
+  'input-oscuro h-12 w-full min-w-0 rounded-xl border bg-white/[0.03] text-[16px] text-white caret-cyan-400 placeholder:text-slate-500 transition-[border-color,box-shadow,background-color] duration-200 focus:outline-none focus:ring-2 sm:text-[14px]'
+const CAMPO_OK = 'border-white/10 hover:border-white/20 focus:border-cyan-400/60 focus:ring-cyan-400/20'
+const CAMPO_ERROR = 'border-red-400/60 focus:border-red-400 focus:ring-red-400/20'
+const ICONO = 'pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400'
+const ENLACE =
+  'font-medium text-[#22D3EE] underline-offset-4 hover:underline focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400'
+
+/**
+ * Los 8 dígitos que siguen al +56 9. Acepta que peguen o autocompleten el número completo
+ * ("+56 9 1234 5678", "912345678").
+ */
+function digitosTelefono(texto: string) {
+  let d = texto.replace(/\D/g, '')
+  if (d.length > 8) d = d.replace(/^(00)?56/, '')
+  if (d.length > 8) d = d.replace(/^9/, '')
+  return d.slice(0, 8)
+}
 
 export default function Registro() {
   const { session, signUp, user } = useAuth()
   const navigate = useNavigate()
+  const formRef = useRef<HTMLFormElement | null>(null)
   const [nombre, setNombre] = useState('')
+  /** Solo los 8 dígitos; el +56 9 es fijo. */
   const [telefono, setTelefono] = useState('')
   const [comuna, setComuna] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [show, setShow] = useState(false)
-  const [showConfirm, setShowConfirm] = useState(false)
   const [acepta, setAcepta] = useState(false)
+  const [errores, setErrores] = useState<Errores>({})
   const [error, setError] = useState<string | null>(null)
-  const [info, setInfo] = useState<string | null>(null)
+  /** Correo al que se envió la confirmación: reemplaza el formulario. */
+  const [enviadoA, setEnviadoA] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   // Ya autenticado: /auth/callback consulta perfil.rol y redirige a su panel.
   if (session) return <Navigate to="/auth/callback" replace />
 
+  /** Al corregir un campo, su error desaparece. */
+  function limpiar(campo: Campo) {
+    setErrores((e) => (e[campo] ? { ...e, [campo]: undefined } : e))
+  }
+
+  function mostrarErrores(e: Errores) {
+    setErrores(e)
+    const primero = ORDEN.find((c) => e[c])
+    if (primero) formRef.current?.querySelector<HTMLElement>(`#${primero}`)?.focus()
+    return !!primero
+  }
+
+  function validar(): Errores {
+    const e: Errores = {}
+    if (!nombre.trim()) e.nombre = 'Escribe tu nombre.'
+    if (telefono && telefono.length !== 8) e.telefono = 'Deben ser 8 dígitos después del 9.'
+    if (!comuna) e.comuna = 'Elige tu comuna.'
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) e.email = 'Escribe un correo válido, como nombre@correo.com.'
+    if (password.length < 8) e.password = 'Usa al menos 8 caracteres.'
+    if (!confirmPassword) e.confirmPassword = 'Repite tu contraseña.'
+    else if (password !== confirmPassword) e.confirmPassword = 'Las contraseñas no coinciden.'
+    if (!acepta) e.terminos = ERROR_TERMINOS
+    return e
+  }
+
   async function handleGoogleSignUp() {
     setError(null)
-    setInfo(null)
     if (!acepta) {
-      setError('Debes aceptar los términos y la política de privacidad para crear tu cuenta.')
+      mostrarErrores({ terminos: ERROR_TERMINOS })
       return
     }
     // El consentimiento se registra en perfil al volver a /auth/callback
@@ -55,19 +115,7 @@ export default function Registro() {
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
-    setInfo(null)
-    if (!acepta) {
-      setError('Debes aceptar los términos y la política de privacidad para crear tu cuenta.')
-      return
-    }
-    if (telefono && !/^\+[1-9][0-9]{7,14}$/.test(telefono.trim())) {
-      setError('El teléfono debe estar en formato E.164, ej: +56912345678.')
-      return
-    }
-    if (password !== confirmPassword) {
-      setError('Las contraseñas no coinciden')
-      return
-    }
+    if (mostrarErrores(validar())) return
     setBusy(true)
     const { error: err, needsConfirmation } = await signUp(email.trim(), password, nombre.trim())
     if (err) {
@@ -82,7 +130,7 @@ export default function Registro() {
       const uid = data.session?.user?.id ?? user?.id
       if (uid) {
         await supabase.from('perfil').update({
-          telefono: telefono.trim() || null,
+          telefono: telefono ? `+569${telefono}` : null,
           direccion: comuna || null,
           terminos_version: TERMINOS_VERSION,
           terminos_aceptado_en: new Date().toISOString(),
@@ -92,143 +140,256 @@ export default function Registro() {
       // No bloquea el registro si el perfil aún no es escribible
     }
     setBusy(false)
-    if (needsConfirmation) {
-      setInfo(`Te enviamos un correo de confirmación a ${email.trim()}. Revisa tu bandeja para activar tu cuenta.`)
-    } else {
-      navigate('/auth/callback', { replace: true })
-    }
+    if (needsConfirmation) setEnviadoA(email.trim())
+    else navigate('/auth/callback', { replace: true })
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center p-5 bg-[radial-gradient(ellipse_at_top,#EFF6FF_0%,#FFFFFF_60%)] dark:bg-none dark:bg-slate-950">
-      <div className="w-full max-w-[420px]">
-        <div className="card p-8 md:p-12 relative">
-          <div className="flex flex-col items-center mb-8">
-            <Logo size={64} />
-            <p className="mt-3 text-[14px] text-[#64748B] dark:text-slate-400 text-center">
-              Crea tu cuenta para empezar a cuidarte.
+    // Alto fijo a la pantalla: si el formulario no cabe se desplaza dentro de la tarjeta, y el enlace
+    // de abajo queda siempre a la vista. Así hay un solo scroll, no dos.
+    <main className="relative flex h-[100dvh] flex-col items-center justify-center overflow-hidden bg-[#050B14] px-4 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-[max(1rem,env(safe-area-inset-top))] selection:bg-cyan-400/30 selection:text-white sm:px-6 sm:pt-6">
+      <AuthBackground />
+
+      <Link
+        to="/"
+        className="group absolute left-6 top-6 z-10 hidden min-h-11 items-center gap-2 rounded-lg px-2 text-[14px] font-medium text-slate-400 transition-colors duration-200 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/60 lg:inline-flex"
+      >
+        <ArrowLeft size={18} className="transition-transform duration-200 group-hover:-translate-x-0.5" />
+        Volver al inicio
+      </Link>
+
+      <div className="scroll-fino relative z-10 min-h-0 w-full max-w-[440px] overflow-y-auto overscroll-contain scroll-smooth rounded-3xl border border-white/10 bg-[#0B1220]/75 p-5 shadow-2xl shadow-cyan-950/40 backdrop-blur-xl motion-reduce:scroll-auto sm:p-7">
+        <div className="relative flex flex-col items-center text-center">
+          {/* Halo detrás del isotipo */}
+          <span
+            className="pointer-events-none absolute -top-10 h-36 w-64 rounded-full bg-[radial-gradient(closest-side,rgba(34,211,238,0.22),rgba(37,99,235,0.14)_55%,transparent)]"
+            aria-hidden
+          />
+          <span className="relative">
+            <Logo size={44} textoClaro textoClase="text-2xl" />
+          </span>
+          <h1 className="relative mt-4 text-2xl font-bold leading-tight tracking-tight text-white sm:text-3xl">
+            {enviadoA ? 'Revisa tu correo' : 'Crea tu cuenta'}
+          </h1>
+          {!enviadoA && (
+            <p className="mt-2 max-w-[320px] text-balance text-[15px] leading-relaxed text-[#94A3B8]">
+              Empieza a cuidarte y mantén conectada a tu red de confianza.
+            </p>
+          )}
+        </div>
+
+        {enviadoA ? (
+          <div role="status" className="mt-6 flex flex-col items-center gap-4 text-center">
+            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-300" aria-hidden>
+              <MailCheck size={28} />
+            </span>
+            <p className="text-[15px] leading-relaxed text-slate-300">
+              Enviamos un enlace de confirmación a <strong className="break-all font-semibold text-white">{enviadoA}</strong>. Ábrelo para
+              activar tu cuenta. Si no lo ves, revisa el correo no deseado.
             </p>
           </div>
+        ) : (
+          <>
+            <form ref={formRef} onSubmit={onSubmit} className="mt-6 flex flex-col gap-4 sm:gap-3.5" noValidate>
+              <CampoTexto
+                id="nombre" etiqueta="Nombre completo" Icono={User} autoComplete="name" placeholder="Tu nombre completo"
+                valor={nombre} error={errores.nombre}
+                onCambio={(v) => { setNombre(v); limpiar('nombre') }}
+              />
 
-          {info && (
-            <div role="status" className="mb-5 flex gap-2 rounded-[10px] bg-[#ECFDF5] border border-[#A7F3D0] px-4 py-3 text-[14px] text-[#047857]">
-              <CheckCircle2 size={18} className="shrink-0 mt-0.5" /> {info}
-            </div>
-          )}
+              {/* Una columna en el teléfono. En sm+ la comuna es más ancha para que su texto entre completo. */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,146px)_minmax(0,1fr)] sm:gap-3">
+                <Grupo id="telefono" etiqueta="Teléfono" opcional error={errores.telefono}>
+                  <span
+                    className="pointer-events-none absolute inset-y-0 left-0 flex items-center border-r border-white/10 px-3 text-[16px] text-slate-300 sm:px-2 sm:text-[14px]"
+                    aria-hidden
+                  >
+                    +56 9
+                  </span>
+                  <input
+                    id="telefono" type="tel" inputMode="numeric" autoComplete="tel"
+                    aria-label="Teléfono celular, 8 dígitos después de +56 9 (opcional)"
+                    aria-invalid={!!errores.telefono} aria-describedby={errores.telefono ? 'telefono-error' : undefined}
+                    value={telefono} placeholder="1234 5678"
+                    onChange={(e) => { setTelefono(digitosTelefono(e.target.value)); limpiar('telefono') }}
+                    className={`${CAMPO} ${errores.telefono ? CAMPO_ERROR : CAMPO_OK} pl-[78px] pr-2 sm:pl-[62px] sm:pr-1.5`}
+                  />
+                </Grupo>
 
-          <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
-            <div>
-              <label htmlFor="nombre" className="label-cuida mb-2">Nombre completo</label>
-              <div className="relative">
-                <User size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#94A3B8] dark:text-slate-500" />
-                <input id="nombre" required autoComplete="name" value={nombre} onChange={(e) => setNombre(e.target.value)}
-                  placeholder="Tu nombre completo" className="input-cuida pl-11" />
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="telefono" className="label-cuida mb-2">Teléfono</label>
-                <div className="relative">
-                  <Phone size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#94A3B8] dark:text-slate-500" />
-                  <input id="telefono" type="tel" autoComplete="tel" value={telefono} onChange={(e) => setTelefono(e.target.value)}
-                    placeholder="+56912345678" className="input-cuida pl-11" />
-                </div>
-              </div>
-              <div>
-                <label htmlFor="comuna" className="label-cuida mb-2">Comuna</label>
-                <div className="relative">
-                  <MapPin size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#94A3B8] dark:text-slate-500 pointer-events-none" />
-                  <select id="comuna" required value={comuna} onChange={(e) => setComuna(e.target.value)}
-                    className="input-cuida pl-11 appearance-none">
-                    <option value="">Selecciona…</option>
-                    {COMUNAS_SANTIAGO.map((c) => <option key={c} value={c}>{c}</option>)}
+                <Grupo id="comuna" etiqueta="Comuna" error={errores.comuna}>
+                  <MapPin size={17} className={`${ICONO} sm:left-3`} aria-hidden />
+                  <select
+                    id="comuna" required autoComplete="address-level2" value={comuna}
+                    aria-invalid={!!errores.comuna} aria-describedby={errores.comuna ? 'comuna-error' : undefined}
+                    onChange={(e) => { setComuna(e.target.value); limpiar('comuna') }}
+                    className={`${CAMPO} ${errores.comuna ? CAMPO_ERROR : CAMPO_OK} cursor-pointer appearance-none truncate pl-10 pr-9 sm:pl-9 sm:pr-8 [color-scheme:dark] ${comuna ? '' : '!text-slate-400'}`}
+                  >
+                    <option value="" className="bg-[#0B1220] text-slate-400">Selecciona tu comuna</option>
+                    {COMUNAS_SANTIAGO.map((c) => <option key={c} value={c} className="bg-[#0B1220] text-white">{c}</option>)}
                   </select>
+                  <ChevronDown size={17} className="pointer-events-none absolute right-3 sm:right-2.5 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden />
+                </Grupo>
+              </div>
+
+              <CampoTexto
+                id="email" etiqueta="Correo electrónico" Icono={Mail} type="email" autoComplete="email" placeholder="ejemplo@correo.com"
+                valor={email} error={errores.email}
+                onCambio={(v) => { setEmail(v); limpiar('email') }}
+              />
+
+              <CampoClave
+                id="password" etiqueta="Contraseña" placeholder="Mínimo 8 caracteres" valor={password} error={errores.password}
+                onCambio={(v) => { setPassword(v); limpiar('password') }}
+                pie={<FuerzaContrasena clave={password} />}
+              />
+
+              <CampoClave
+                id="confirmPassword" etiqueta="Confirmar contraseña" placeholder="Repite tu contraseña" valor={confirmPassword}
+                error={errores.confirmPassword ?? (confirmPassword && !password.startsWith(confirmPassword) ? 'Las contraseñas no coinciden.' : undefined)}
+                onCambio={(v) => { setConfirmPassword(v); limpiar('confirmPassword') }}
+              />
+
+              <div>
+                <label className="flex min-h-11 cursor-pointer items-start gap-3 py-1 text-[13px] leading-relaxed text-slate-300">
+                  <span className="relative mt-px flex h-5 w-5 shrink-0">
+                    <input
+                      id="terminos" type="checkbox" required checked={acepta}
+                      aria-invalid={!!errores.terminos} aria-describedby={errores.terminos ? 'terminos-error' : undefined}
+                      onChange={(e) => { setAcepta(e.target.checked); limpiar('terminos') }}
+                      className={`peer h-5 w-5 cursor-pointer appearance-none rounded-md border bg-white/[0.03] transition-colors duration-200 checked:border-cyan-400 checked:bg-cyan-400/15 hover:border-white/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B1220] ${errores.terminos ? 'border-red-400/70' : 'border-white/20'}`}
+                    />
+                    <Check
+                      size={14} strokeWidth={3} aria-hidden
+                      className="pointer-events-none absolute left-[3px] top-[3px] scale-50 text-cyan-300 opacity-0 transition duration-150 peer-checked:scale-100 peer-checked:opacity-100"
+                    />
+                  </span>
+                  <span>
+                    Acepto los <a href="/terminos" target="_blank" rel="noopener" className={ENLACE}>términos</a> y la{' '}
+                    <a href="/privacidad" target="_blank" rel="noopener" className={ENLACE}>política de privacidad</a> (Ley 19.628 y 21.719)
+                  </span>
+                </label>
+                <MensajeError id="terminos-error" texto={errores.terminos} />
+              </div>
+
+              {error && (
+                <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-500/25 bg-red-500/10 px-3.5 py-3 text-[14px] text-red-300">
+                  <AlertCircle size={17} className="mt-0.5 shrink-0" aria-hidden /> {error}
                 </div>
-              </div>
-            </div>
-            <div>
-              <label htmlFor="email" className="label-cuida mb-2">Correo Electrónico</label>
-              <div className="relative">
-                <Mail size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#94A3B8] dark:text-slate-500" />
-                <input id="email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)}
-                  placeholder="ejemplo@correo.com" className="input-cuida pl-11" />
-              </div>
-            </div>
-            <div>
-              <label htmlFor="password" className="label-cuida mb-2">Contraseña</label>
-              <div className="relative">
-                <Lock size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#94A3B8] dark:text-slate-500" />
-                <input id="password" type={show ? 'text' : 'password'} required minLength={8} autoComplete="new-password"
-                  value={password} onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Mínimo 8 caracteres" className="input-cuida pl-11 pr-11" />
-                <button type="button" onClick={() => setShow((v) => !v)}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-[#94A3B8] dark:text-slate-500 hover:text-[#1E293B] dark:hover:text-white"
-                  aria-label={show ? 'Ocultar contraseña' : 'Mostrar contraseña'}>
-                  {show ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
-            </div>
-            <div>
-              <label htmlFor="confirmPassword" className="label-cuida mb-2">Confirmar Contraseña</label>
-              <div className="relative">
-                <Lock size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#94A3B8] dark:text-slate-500" />
-                <input id="confirmPassword" type={showConfirm ? 'text' : 'password'} required autoComplete="new-password" value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Repite tu contraseña" className="input-cuida pl-11 pr-11" />
-                <button type="button" onClick={() => setShowConfirm((v) => !v)}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-[#94A3B8] dark:text-slate-500 hover:text-[#1E293B] dark:hover:text-white"
-                  aria-label={showConfirm ? 'Ocultar contraseña' : 'Mostrar contraseña'}>
-                  {showConfirm ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
-              {confirmPassword.length > 0 && password !== confirmPassword && (
-                <p className="mt-1 text-[12px] text-[#DC2626]">Las contraseñas no coinciden</p>
               )}
+
+              <button type="submit" disabled={busy} aria-busy={busy} className={BOTON_PRINCIPAL}>
+                {busy ? <><Loader2 size={17} className="animate-spin" /> Creando cuenta…</> : <>Crear cuenta <ArrowRight size={18} aria-hidden /></>}
+              </button>
+            </form>
+
+            <div className="my-5 flex items-center gap-3">
+              <span className="h-px flex-1 bg-gradient-to-r from-transparent via-white/10 to-white/10" />
+              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400">O regístrate con</span>
+              <span className="h-px flex-1 bg-gradient-to-l from-transparent via-white/10 to-white/10" />
             </div>
 
-            <label className="flex gap-3 items-start text-[13px] text-[#475569] dark:text-slate-400 leading-relaxed cursor-pointer">
-              <input type="checkbox" checked={acepta} onChange={(e) => setAcepta(e.target.checked)}
-                className="mt-0.5 w-4 h-4 accent-[#2563EB]" required />
-              <span>
-                Acepto los <a href="/terminos" target="_blank" rel="noopener" className="text-[#2563EB] dark:text-[#93C5FD] font-medium hover:underline">términos</a> y la{' '}
-                <a href="/privacidad" target="_blank" rel="noopener" className="text-[#2563EB] dark:text-[#93C5FD] font-medium hover:underline">política de privacidad</a>{' '}
-                (Ley 19.628 y 21.719).
-              </span>
-            </label>
-
-            {error && (
-              <div role="alert" className="flex items-start gap-2 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 text-[14px] text-[#DC2626]">
-                <AlertCircle size={18} className="shrink-0 mt-0.5" /> {error}
-              </div>
-            )}
-
-            <button type="submit" disabled={busy} className="btn-primary w-full py-3.5 text-[15px] disabled:opacity-60">
-              {busy ? <><Loader2 size={18} className="animate-spin" /> Creando cuenta…</> : 'Crear cuenta'}
+            <button
+              type="button"
+              onClick={handleGoogleSignUp}
+              className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] text-[15px] font-medium text-white transition-colors duration-200 hover:bg-white/[0.06] active:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+            >
+              <IconoGoogle /> Registrarse con Google
             </button>
-          </form>
+          </>
+        )}
 
-          <div className="flex items-center gap-4 my-6">
-            <div className="flex-1 h-px bg-[#E2E8F0] dark:bg-slate-700" />
-            <span className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8] dark:text-slate-500">O regístrate con</span>
-            <div className="flex-1 h-px bg-[#E2E8F0] dark:bg-slate-700" />
-          </div>
-
-          <button type="button" onClick={handleGoogleSignUp}
-            aria-label="Registrarse con Google"
-            className="group relative w-full flex items-center justify-center rounded-xl border border-gray-200 bg-white px-4 py-3.5 text-[14px] sm:text-[15px] font-medium text-gray-700 shadow-sm transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-md active:translate-y-0 active:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:ring-offset-2 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-400/60 dark:focus-visible:ring-offset-slate-900">
-            <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden className="absolute left-4 sm:left-5">
-              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-              <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-            </svg>
-            <span>Registrarse con Google</span>
-          </button>
-        </div>
-        <p className="text-center mt-6 text-[14px] text-[#64748B] dark:text-slate-400">
-          ¿Ya tienes una cuenta? <Link to="/login" className="font-semibold text-[#2563EB] dark:text-[#93C5FD] hover:underline underline-offset-4">Inicia sesión</Link>
+        <p className="mt-5 flex items-center justify-center gap-1.5 text-[13px] text-[#94A3B8]">
+          <ShieldCheck size={16} aria-hidden /> Conexión segura · Datos protegidos
         </p>
       </div>
+
+      <p className="relative z-10 mt-1 shrink-0 text-center text-[15px] text-slate-300">
+        ¿Ya tienes una cuenta?{' '}
+        <Link to="/login" className={`${ENLACE} inline-flex min-h-11 items-center !font-semibold`}>Inicia sesión</Link>
+      </p>
     </main>
+  )
+}
+
+/* ── Campos ────────────────────────────────────────────────────────── */
+
+function MensajeError({ id, texto }: { id: string; texto?: string }) {
+  if (!texto) return null
+  return (
+    <p id={id} className="mt-1.5 flex items-start gap-1.5 text-[12px] leading-snug text-red-300">
+      <AlertCircle size={14} className="mt-px shrink-0" aria-hidden /> {texto}
+    </p>
+  )
+}
+
+/** Etiqueta + control + error. Los íconos y botones van absolutos dentro del control. */
+function Grupo({ id, etiqueta, opcional = false, error, pie, children }: {
+  id: string
+  etiqueta: string
+  opcional?: boolean
+  error?: string
+  pie?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <div className="min-w-0">
+      <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium text-slate-200">
+        {etiqueta}
+        {opcional && <span className="font-normal text-slate-400"> (opcional)</span>}
+      </label>
+      <div className="relative">{children}</div>
+      {pie}
+      <MensajeError id={`${id}-error`} texto={error} />
+    </div>
+  )
+}
+
+interface CampoProps {
+  id: Campo
+  etiqueta: string
+  valor: string
+  error?: string
+  placeholder: string
+  onCambio: (v: string) => void
+}
+
+function CampoTexto({ id, etiqueta, valor, error, placeholder, onCambio, Icono, type = 'text', autoComplete }: CampoProps & {
+  Icono: LucideIcon
+  type?: 'text' | 'email'
+  autoComplete: string
+}) {
+  return (
+    <Grupo id={id} etiqueta={etiqueta} error={error}>
+      <Icono size={17} className={ICONO} aria-hidden />
+      <input
+        id={id} type={type} required autoComplete={autoComplete} value={valor} placeholder={placeholder}
+        aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined}
+        onChange={(e) => onCambio(e.target.value)}
+        className={`${CAMPO} ${error ? CAMPO_ERROR : CAMPO_OK} pl-10 pr-3.5`}
+      />
+    </Grupo>
+  )
+}
+
+function CampoClave({ id, etiqueta, valor, error, placeholder, onCambio, pie }: CampoProps & { pie?: ReactNode }) {
+  const [visible, setVisible] = useState(false)
+  return (
+    <Grupo id={id} etiqueta={etiqueta} error={error} pie={pie}>
+      <Lock size={17} className={ICONO} aria-hidden />
+      <input
+        id={id} type={visible ? 'text' : 'password'} required minLength={8} autoComplete="new-password" value={valor} placeholder={placeholder}
+        aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined}
+        onChange={(e) => onCambio(e.target.value)}
+        className={`${CAMPO} ${error ? CAMPO_ERROR : CAMPO_OK} pl-10 pr-12`}
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={`${visible ? 'Ocultar' : 'Mostrar'}: ${etiqueta.toLowerCase()}`}
+        className="absolute right-0.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition-colors duration-200 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+      >
+        {visible ? <EyeOff size={17} /> : <Eye size={17} />}
+      </button>
+    </Grupo>
   )
 }

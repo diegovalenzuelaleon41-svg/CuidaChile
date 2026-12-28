@@ -87,7 +87,7 @@ function datosAyuda(ayuda: PuntoAyuda[], idSel = '', idDestino = '') {
 
 /**
  * Estilo de los lugares de ayuda: disco oscuro con borde del color de su tipo e ícono blanco.
- * El elegido crece, lleva borde blanco y un halo de su color que late (efecto de pulso). El destino
+ * El elegido crece (×1,15), lleva borde blanco y un halo de su color que late (efecto de pulso). El destino
  * de una navegación queda además relleno de su color.
  */
 function estilizarAyuda(map: maplibregl.Map) {
@@ -110,13 +110,13 @@ function estilizarAyuda(map: maplibregl.Map) {
   })
   layout('cc-ayuda-pin', { 'circle-sort-key': ['coalesce', ['get', 'sel'], 0] })
   paint('cc-ayuda-pin', {
-    'circle-radius': ['case', elegido, 17, 13],
+    'circle-radius': ['case', elegido, 15, 13],
     'circle-color': ['case', ['==', ['get', 'destino'], 1], ['coalesce', ['get', 'color'], CYAN], FONDO_AYUDA],
     'circle-stroke-color': ['case', elegido, '#ffffff', ['coalesce', ['get', 'color'], CYAN]],
     'circle-stroke-width': ['case', elegido, 3, 2],
   })
   layout('cc-ayuda-icono', {
-    'icon-size': ['case', elegido, 0.78, 0.6],
+    'icon-size': ['case', elegido, 0.69, 0.6],
     'symbol-sort-key': ['coalesce', ['get', 'sel'], 0],
   })
 }
@@ -302,7 +302,7 @@ export function useCapasExplora({
         void cargarIconosMapa(map)
         aplicarDatos(map, datosRef.current)
       } catch {
-        /* estilo aún no listo: se reintenta en 'load' */
+        /* estilo aún no listo: se reintenta en el próximo 'load' (estiloKey) */
       }
     }
 
@@ -355,8 +355,8 @@ export function useCapasExplora({
     const puntero = () => (map.getCanvas().style.cursor = 'pointer')
     const sinPuntero = () => (map.getCanvas().style.cursor = '')
 
-    if (map.isStyleLoaded()) preparar()
-    else map.once('load', preparar)
+    // `listo` ya implica estilo cargado; isStyleLoaded() da false si hay tiles o animaciones en curso.
+    preparar()
     map.on('click', alTocar)
     for (const id of CAPAS_CLICK) {
       map.on('mouseenter', id, puntero)
@@ -364,7 +364,6 @@ export function useCapasExplora({
     }
     return () => {
       try {
-        map.off('load', preparar)
         map.off('click', alTocar)
         for (const id of CAPAS_CLICK) {
           map.off('mouseenter', id, puntero)
@@ -395,7 +394,7 @@ export function useCapasExplora({
       cuadro = requestAnimationFrame(latir)
       if (t - ultimo < 33) return // ~30 fps: de sobra para un halo
       ultimo = t
-      const fase = ((t - inicio) % 1600) / 1600
+      const fase = (Math.max(0, t - inicio) % 1600) / 1600
       const suave = 1 - (1 - fase) ** 3 // desacelera al crecer
       try {
         if (!map.getLayer('cc-ayuda-sel')) return

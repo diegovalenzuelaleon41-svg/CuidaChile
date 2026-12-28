@@ -18,7 +18,7 @@ const TABS: { id: TabId; label: string; icon: typeof Home }[] = [
 const TRANSICION = 'duration-[250ms] ease-[cubic-bezier(0.4,0,0.2,1)]'
 
 /**
- * Barra inferior "deep dark minimal": vidrio oscuro con borde hairline arriba, 4 columnas iguales de 68 px.
+ * Barra inferior "deep dark minimal": vidrio oscuro con borde hairline arriba, 4 columnas iguales de 64 px.
  * El activo se marca con una píldora sutil detrás del ícono y un micro-indicador de 16×2 px abajo.
  * Píldora e indicador existen en todas las pestañas y solo cambian opacidad y escala, para que el cambio
  * de pestaña se anime sin mover el layout.
@@ -30,7 +30,7 @@ export default function BottomNav({ tab, onTab }: Props) {
   return (
     <nav
       aria-label="Navegación principal"
-      className="relative z-50 shrink-0 border-t border-black/[0.06] bg-white/[0.92] pb-[env(safe-area-inset-bottom)] backdrop-blur-[14px] dark:border-white/[0.07] dark:bg-[#0B0F19]/[0.92]"
+      className="relative z-20 shrink-0 border-t border-black/[0.06] bg-white/[0.92] pb-[env(safe-area-inset-bottom)] backdrop-blur-[14px] dark:border-white/[0.07] dark:bg-[#0B0F19]/95"
     >
       <div className="grid grid-cols-4">
         {TABS.map((t) => {
@@ -42,7 +42,7 @@ export default function BottomNav({ tab, onTab }: Props) {
               onClick={() => onTab(t.id)}
               aria-label={t.label}
               aria-current={activo ? 'page' : undefined}
-              className={`group relative flex h-[68px] min-h-12 flex-col items-center justify-center gap-1 outline-none [-webkit-tap-highlight-color:transparent] transition-transform ${TRANSICION} active:scale-[0.94] motion-reduce:active:scale-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#60A5FA]`}
+              className={`group relative flex h-16 min-h-12 flex-col items-center justify-center gap-1 outline-none [-webkit-tap-highlight-color:transparent] transition-transform ${TRANSICION} active:scale-[0.94] motion-reduce:active:scale-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#60A5FA]`}
             >
               {/* Píldora del ícono: solo visible en la pestaña activa */}
               <span className="relative flex h-8 w-14 items-center justify-center">
